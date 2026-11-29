@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.9.0 · 29 de noviembre de 2026
+
+- **Caso sintético.** Un botón nuevo, «Caso sintético» (en la lista de documentos y en «Expediente ▾»), convierte el expediente en un informe nuevo para trabajarlo con otra IA: cuenta el caso con todo lo que hace falta (fechas exactas, resoluciones y su sentido, prestaciones, bases reguladoras y cuantías, diagnósticos, síntomas, limitaciones, profesión, plazos y normas citadas) y sin nada que permita saber de quién se habla: ni nombres, ni sexo, ni nacionalidad, ni empresa, mutua u hospital, ni lugares, ni DNI, NAF, números de expediente o de registro, teléfonos o cuentas. La fecha de nacimiento se convierte en edad. Se hace en el ordenador con el modelo local, a partir de los documentos originales (por eso las fechas y cuantías son las exactas aunque en la copia estuvieran tapadas).
+- El informe trae un resumen, la cronología (fecha, hecho y de qué documento y página sale: «Doc. 2 · pág. 3»), los hechos sin fecha agrupados por materia y unas cuestiones a analizar. Se guarda en Word y en PDF en «Seudonimizados/Casos sintéticos», junto a los originales (o en la carpeta de resultados del expediente), y se puede copiar de una vez para pegarlo en otra IA. Los nombres de los archivos no salen en el informe: qué archivo es cada «Doc.» solo se ve dentro de la aplicación.
+- Antes de guardarlo, el texto pasa por tres filtros: los datos ya tapados en el expediente, las reglas de identificadores (DNI, teléfonos, cuentas, domicilios, provincias, islas y los municipios más habituales) y una pasada del modelo para cazar nombres sueltos. También se quitan los tratamientos («Doña», «Sr.») y se cambian «la trabajadora», «el beneficiario»… por su forma neutra. Lo redacta un modelo de IA: hay que leerlo antes de usarlo.
+
 ## 0.8.4 · 28 de noviembre de 2026
 
 - **Revisión de la copia a lo ancho.** En un expediente con un solo documento, la lista de documentos de la izquierda se oculta y la página se quedaba en una columna estrecha; con «Datos tapados» abierto, la lista de datos acababa en una tira de unos 50 píxeles con su propia barra de desplazamiento, y a su derecha quedaba un hueco vacío. Ahora cada pieza tiene su columna fija: la página ocupa todo el centro y «Datos tapados», su columna de la derecha.

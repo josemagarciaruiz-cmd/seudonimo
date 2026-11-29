@@ -814,7 +814,7 @@ function pintarArchivos() {
       <div class="trabajo-cab"><b><i class="punto-vivo"></i> Seudonimizando ${t.docs.length === 1 ? "un documento" : t.docs.length + " documentos"} · ${Math.round(t.progreso * 100)} %</b><button class="boton-texto peligro" data-cancelar="${t.id}">Cancelar</button></div>
       <div class="progreso"><i style="width:${Math.round(t.progreso * 100)}%"></i></div><div class="trabajo-msg">${esc(t.mensaje)}</div></div>`).join("");
   if (pend.length && !activos.length) html += `<button class="boton boton-principal boton-grande ancho" data-accion="seudonimizar-pendientes">Seudonimizar ${pend.length === 1 ? "el documento pendiente" : "los " + pend.length + " documentos pendientes"}</button>`;
-  html += `<div class="docs-cab"><h3>Documentos${adm.length ? ` · ${adm.length}` : ""}</h3><button class="boton boton-chico" data-accion="menu-anadir" aria-haspopup="menu">+ Añadir</button></div>`;
+  html += `<div class="docs-cab"><h3>Documentos${adm.length ? ` · ${adm.length}` : ""}</h3><span class="docs-cab-botones">${adm.length && !activos.length ? `<button class="boton boton-chico" data-accion="caso-sintetico" title="Un informe con los hechos del caso y sin datos que identifiquen, para trabajarlo con una IA">Caso sintético</button>` : ""}<button class="boton boton-chico" data-accion="menu-anadir" aria-haspopup="menu">+ Añadir</button></span></div>`;
   if (!adm.length) {
     html += `<div class="zona-soltar grande"><b>Arrastra aquí documentos o una carpeta</b><span>PDF, Word, Excel, PowerPoint, correos, imágenes… Los originales no se tocan.</span>
       <div class="plan-acciones centrado"><button class="boton boton-principal" data-accion="adjuntar-carpeta">Añadir una carpeta</button><button class="boton" data-accion="adjuntar-archivos">Añadir archivos</button></div></div>`;
@@ -962,6 +962,7 @@ function menuExpediente(boton) {
     { texto: "Ajustes del expediente", accion: () => abrirDialogoProyecto(true) },
     ...(hayCopias ? [{ texto: "Revisar las copias", accion: () => abrirMesa() }] : []),
     ...(hayCopias ? [{ texto: "Copiar las copias para otra IA", accion: copiarParaIA }] : []),
+    ...(p.archivos.some((a) => a.admitido) ? [{ texto: "Crear un caso sintético (sin datos que identifiquen)…", accion: abrirSintetico }] : []),
     { texto: "Volver a poner los nombres en una respuesta de otra IA…", accion: abrirNombres },
     ...(p.tabla === "cifrada" ? [{ texto: "Exportar la lista de nombres y etiquetas…", accion: () => accion("exportar-tabla") }] : []),
     { texto: "Empezar una conversación nueva", accion: nuevaConversacion },
@@ -1851,6 +1852,82 @@ function copiarConArea(texto) {
   if (!ok) throw new Error("No he podido copiar al portapapeles.");
 }
 
+// ------------------------------------------------------------------ caso sintético
+
+const SINT = { estado: null, temporizador: null, caso: null };
+
+async function abrirSintetico() {
+  const d = $("#dlg-sintetico");
+  SINT.caso = null;
+  $("#sintetico-cuerpo").innerHTML = `<p class="nota">Cargando…</p>`;
+  if (!d.open) d.showModal();
+  d.onclose = () => { clearTimeout(SINT.temporizador); };
+  await refrescarSintetico();
+}
+
+async function refrescarSintetico() {
+  clearTimeout(SINT.temporizador);
+  if (!E.proyecto || !$("#dlg-sintetico").open) return;
+  try {
+    SINT.estado = await api("GET", `/api/proyectos/${E.proyecto.id}/sintetico`);
+  } catch (e) { $("#sintetico-cuerpo").innerHTML = `<p class="nota">${esc(e.message)}</p>`; return; }
+  if (SINT.estado.fase === "hecho" && SINT.estado.resultado && !SINT.caso) SINT.caso = SINT.estado.resultado;
+  pintarSintetico();
+  if (SINT.estado.fase === "trabajando") SINT.temporizador = setTimeout(refrescarSintetico, 1500);
+}
+
+function pintarSintetico() {
+  const e = SINT.estado || {};
+  const el = $("#sintetico-cuerpo");
+  const adm = E.proyecto.archivos.filter((a) => a.admitido);
+  const previos = (e.previos || []).filter((x) => !SINT.caso || x.id !== SINT.caso.id);
+  const listaPrevios = previos.length ? `<h3>Casos sintéticos anteriores</h3><ul class="sint-previos">${previos.map((x) =>
+    `<li><span>${esc(x.fecha)} · ${x.hechos} hecho${x.hechos === 1 ? "" : "s"}</span><button type="button" class="boton-texto" data-sint-ver="${esc(x.id)}">Ver</button></li>`).join("")}</ul>` : "";
+  if (e.fase === "trabajando") {
+    el.innerHTML = `<div class="trabajo en-curso"><div class="trabajo-cab"><b><i class="punto-vivo"></i> Creando el caso sintético · ${Math.round((e.progreso || 0) * 100)} %</b>
+      <button type="button" class="boton-texto peligro" id="sint-cancelar">Cancelar</button></div>
+      <div class="progreso"><i style="width:${Math.round((e.progreso || 0) * 100)}%"></i></div><div class="trabajo-msg">${esc(e.mensaje || "")}</div></div>
+      <p class="nota">Puede tardar unos minutos por cada documento largo. Puedes cerrar esta ventana: sigue trabajando y lo verás al volver a abrirla.</p>`;
+    $("#sint-cancelar").onclick = async () => { await api("POST", `/api/proyectos/${E.proyecto.id}/sintetico/cancelar`, {}); refrescarSintetico(); };
+    return;
+  }
+  if (SINT.caso) {
+    const c = SINT.caso;
+    el.innerHTML = `<div class="sint-listo"><b>Caso sintético listo</b> · ${c.hechos.length} hecho${c.hechos.length === 1 ? "" : "s"} de ${c.documentos.length} documento${c.documentos.length === 1 ? "" : "s"}.</div>
+      <div class="sint-botones">
+        <button type="button" class="boton boton-principal" id="sint-copiar">Copiar para otra IA</button>
+        <button type="button" class="boton" data-sint-abrir="${esc(c.docx)}">Abrir el Word</button>
+        <button type="button" class="boton" data-sint-abrir="${esc(c.pdf)}">Abrir el PDF</button>
+        <button type="button" class="boton-texto" data-sint-mostrar="${esc(c.pdf)}">${EN_MAC ? "Ver en el Finder" : "Ver en su carpeta"}</button>
+      </div>
+      <pre class="sint-vista" tabindex="0">${esc(c.texto)}</pre>
+      <details class="sint-clave"><summary>¿Qué archivo es cada «Doc.»? (solo lo ves tú, no va en el informe)</summary>
+        <ul>${c.documentos.map((x) => `<li>Doc. ${x.n}: ${esc(x.nombre || "")}</li>`).join("")}</ul></details>
+      <p class="nota">Antes de pegarlo en otra IA, léelo: si ves algo que identifique a alguien, bórralo en el Word o en el texto copiado.</p>
+      <div class="sint-otra"><button type="button" class="boton-texto" id="sint-nuevo">Crear otro caso sintético</button></div>${listaPrevios}`;
+    $("#sint-copiar").onclick = async () => { await copiarAlPortapapeles(c.texto); avisoFlotante("Caso sintético copiado. Pégalo en el chat de la IA."); };
+    $("#sint-nuevo").onclick = () => { SINT.caso = null; SINT.estado = { ...e, fase: "nada" }; pintarSintetico(); };
+  } else {
+    const error = e.fase === "error" ? `<p class="aviso-error">${esc(e.mensaje || "")} ${esc(e.error || "")}</p>` : e.fase === "cancelado" ? `<p class="nota">Se canceló el último intento.</p>` : "";
+    el.innerHTML = `${error}<p>Se usarán los <b>${adm.length} documento${adm.length === 1 ? "" : "s"}</b> originales de este expediente. No hace falta haberlos seudonimizado antes, aunque si ya lo están, lo tapado también se quita del caso.</p>
+      <div class="sint-botones"><button type="button" class="boton boton-principal" id="sint-crear">Crear el caso sintético</button></div>${listaPrevios}`;
+    $("#sint-crear").onclick = async () => {
+      try {
+        SINT.caso = null;
+        SINT.estado = await api("POST", `/api/proyectos/${E.proyecto.id}/sintetico`, {});
+        pintarSintetico();
+        SINT.temporizador = setTimeout(refrescarSintetico, 1000);
+      } catch (err) { alerta(err.message); }
+    };
+  }
+  $$("[data-sint-abrir]", el).forEach((b) => (b.onclick = () => api("POST", "/api/abrir", { ruta: b.dataset.sintAbrir }).catch((err) => alerta(err.message))));
+  $$("[data-sint-mostrar]", el).forEach((b) => (b.onclick = () => api("POST", "/api/mostrar", { ruta: b.dataset.sintMostrar }).catch((err) => alerta(err.message))));
+  $$("[data-sint-ver]", el).forEach((b) => (b.onclick = async () => {
+    try { SINT.caso = await api("GET", `/api/proyectos/${E.proyecto.id}/sintetico/${b.dataset.sintVer}`); pintarSintetico(); }
+    catch (err) { alerta(err.message); }
+  }));
+}
+
 async function copiarParaIA() {
   const r = await api("POST", `/api/proyectos/${E.proyecto.id}/copias/texto`, {});
   await copiarAlPortapapeles(r.texto);
@@ -2186,6 +2263,7 @@ async function accion(a) {
   }
   else if (a === "abrir-mesa") await abrirMesa();
   else if (a === "ver-resultados") await mostrarPestana();
+  else if (a === "caso-sintetico") await abrirSintetico();
   else if (a === "menu-anadir") abrirMenu($('[data-accion="menu-anadir"]'), [
     { texto: "Una carpeta…", accion: async () => anadirRutas(await elegir("carpeta")) },
     { texto: "Archivos sueltos…", accion: async () => anadirRutas(await elegir("archivos")) },

@@ -49,6 +49,7 @@ import oficina  # noqa: E402
 import pdfdoc  # noqa: E402
 import proveedores  # noqa: E402
 import registro as registro_mod  # noqa: E402
+import sintetico  # noqa: E402
 import trabajos  # noqa: E402
 import voz  # noqa: E402
 from version import VERSION  # noqa: E402
@@ -902,6 +903,70 @@ def copiar_para_ia(pid):
     return jsonify(texto=texto, documentos=len(partes), caracteres=len(texto))
 
 
+def _originales_sinteticos(pid, ids=None):
+    res = []
+    for a in ALM.archivos(pid):
+        if ids and a["id"] not in ids:
+            continue
+        ext = os.path.splitext(a.get("ruta") or "")[1].lower()
+        if a.get("ruta") and os.path.isfile(a["ruta"]) and ext in formatos.ADMITIDOS:
+            res.append(a)
+    return sorted(res, key=lambda a: (a.get("rel") or a.get("nombre") or "").lower())
+
+
+def _estado_sintetico(pid, p=None):
+    p = p or _proyecto(pid)
+    e = dict(sintetico.estado(pid) or {"fase": "nada"})
+    if e.get("resultado"):
+        e["resultado"] = dict(e["resultado"])
+    e["previos"] = sintetico.previos(pid)[:10]
+    return e
+
+
+@app.post("/api/proyectos/<int:pid>/sintetico")
+def crear_sintetico(pid):
+    """Caso sintético: informe nuevo con los hechos del caso y sin datos que identifiquen (en segundo plano)."""
+    p = _proyecto(pid)
+    if GESTOR.activos():
+        return jsonify(error="Hay una seudonimización en marcha. Espera a que termine para crear el caso sintético."), 409
+    if sintetico.en_marcha():
+        return jsonify(error="Ya se está creando un caso sintético. Espera a que termine."), 409
+    ids = set(int(x) for x in (_json().get("archivos") or []))
+    archivos = _originales_sinteticos(pid, ids or None)
+    if not archivos:
+        return jsonify(error="No encuentro los documentos originales de este expediente en el ordenador."), 400
+    try:
+        r = _registro(p)
+        r.conservar = set()
+        mapa = r.mapa()
+    except Exception:  # noqa  (sin datos tapados todavía: el caso se limpia con las reglas y el modelo)
+        mapa = []
+    modelo = p.get("modelo") or ALM.ajuste("modelo_defecto", motor.MODELO)
+    sintetico.lanzar(p, archivos, mapa, trabajos.modo_guardar(p), modelo)
+    return jsonify(_estado_sintetico(pid, p))
+
+
+@app.get("/api/proyectos/<int:pid>/sintetico")
+def ver_sintetico(pid):
+    return jsonify(_estado_sintetico(pid))
+
+
+@app.post("/api/proyectos/<int:pid>/sintetico/cancelar")
+def cancelar_sintetico(pid):
+    sintetico.cancelar(pid)
+    return jsonify(ok=True)
+
+
+@app.get("/api/proyectos/<int:pid>/sintetico/<ident>")
+def ver_caso_sintetico(pid, ident):
+    """Un caso sintético ya creado, con su texto (para verlo o copiarlo)."""
+    _proyecto(pid)
+    try:
+        return jsonify(sintetico.cargar(pid, ident))
+    except (OSError, ValueError, KeyError):
+        return jsonify(error="No encuentro ese caso sintético."), 404
+
+
 _MARCA_LIBRE = re.compile(r"\[\s*([A-Z][A-Z_]*_\d{1,4})\s*\]|(?<![\w\[])([A-Z][A-Z]+(?:_[A-Z]+)*_\d{3})(?![\w\]])")
 
 
@@ -1088,6 +1153,8 @@ def instalar_actualizacion():
         return jsonify(error="No hay ninguna actualización que instalar desde aquí."), 400
     if GESTOR.activos():
         return jsonify(error="Hay una seudonimización en marcha. Espera a que termine o cancélala antes de actualizar."), 409
+    if sintetico.en_marcha():
+        return jsonify(error="Se está creando un caso sintético. Espera a que termine o cancélalo antes de actualizar."), 409
     try:
         actualizar.iniciar(_ULTIMA["url"], _ULTIMA["version"], int(os.environ["SEUDONIMO_PADRE"]))
     except ValueError as e:
@@ -1131,6 +1198,10 @@ def _resultados_conocidos():
                     bases.append(os.path.dirname(d["copia"]))
             if t.get("destino"):
                 bases.append(t["destino"])
+        try:
+            bases += sintetico.carpetas_posibles(p, ALM.archivos(p["id"]), trabajos.modo_guardar(p))
+        except Exception:  # noqa
+            pass
     return [os.path.abspath(b) for b in bases + sorted(GUARDADOS) if b]
 
 

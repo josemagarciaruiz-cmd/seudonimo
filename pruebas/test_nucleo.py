@@ -555,3 +555,70 @@ def test_equipo_semaforo(monkeypatch):
     assert equipo.comprobar()["nivel"] == "verde"
     fijar(win=True, mem=32, graficas=[{"nombre": "NVIDIA RTX 4060", "vram_gb": 8, "acelera": True}], so_ok=False)
     assert "Windows Update" in equipo.comprobar()["motivos"][0]
+
+
+def test_caso_sintetico(tmp_path):
+    """El caso sintético conserva fechas, cuantías y datos médicos y quita nombres, DNI, lugares y empresa."""
+    import re
+    import zipfile
+    import xml.dom.minidom
+    import proveedores
+    import sintetico
+    doc = tmp_path / "Resolución INSS.txt"
+    doc.write_text("Doña Marta Lorenzo Brito, DNI 12345678Z, con domicilio en Arrecife (Las Palmas), solicitó el "
+                   "15/01/2026 la incapacidad permanente. El INSS dictó resolución el 03/03/2026 denegándola. "
+                   "Diagnóstico: hernia discal L4-L5 con radiculopatía. Base reguladora 1.523,40 euros. "
+                   "Trabaja en Distribuciones Atlánticas SL como responsable de almacén.", encoding="utf-8")
+
+    class Falso:
+        def estructurado(self, modelo, mensajes, esquema, opciones=None):
+            props = esquema.get("properties", {})
+            txt = mensajes[-1]["content"]
+            if "hechos" in props:
+                return {"hechos": [
+                    {"fecha": "03/03/2026", "pagina": 1, "tipo": "resolucion",
+                     "hecho": "El INSS de Las Palmas denegó a Marta Lorenzo Brito la incapacidad permanente."},
+                    {"fecha": "15/01/2026", "pagina": 1, "tipo": "procedimiento",
+                     "hecho": "La persona trabajadora, con DNI 12345678Z, solicitó la incapacidad permanente."},
+                    {"fecha": "", "pagina": 7, "tipo": "medico",
+                     "hecho": "Presenta hernia discal L4-L5 con radiculopatía; base reguladora de 1.523,40 euros."},
+                    {"fecha": "", "pagina": 1, "tipo": "laboral",
+                     "hecho": "Presta servicios en Distribuciones Atlánticas SL como responsable de almacén."},
+                    {"fecha": "3/3/26", "pagina": 1, "tipo": "resolucion",
+                     "hecho": "El INSS de Las Palmas denegó a Marta Lorenzo Brito la incapacidad permanente."}]}
+            if "resumen" in props:
+                return {"resumen": "Caso de Marta Lorenzo Brito, de Arrecife: el 03/03/2026 se denegó la incapacidad.",
+                        "cuestiones": ["Plazo de la reclamación previa frente a la resolución de 03/03/2026."]}
+            if "datos" in props:
+                return {"datos": [{"texto": m.group(0), "tipo": "PERSONA"} for m in re.finditer(r"Marta Lorenzo Brito", txt)]}
+            return {}
+    antes = proveedores.actual
+    proveedores.actual = lambda: Falso()
+    try:
+        archivos = [{"id": 1, "ruta": str(doc), "rel": doc.name}]
+        mapa = [{"texto": "Distribuciones Atlánticas SL", "tipo": "EMPRESA", "marcador": "[EMPRESA_001]"},
+                {"texto": "03/03/2026", "tipo": "OTRO", "marcador": "[OTRO_001]"}]
+        c = sintetico.Caso({"id": 99, "nombre": "Prueba"}, archivos, mapa, "falso")
+        e = c.ejecutar(str(tmp_path / "salida"))
+    finally:
+        proveedores.actual = antes
+    assert e["fase"] == "hecho", e
+    r = e["resultado"]
+    texto = r["texto"]
+    for prohibido in ("Marta", "Lorenzo", "12345678Z", "Arrecife", "Las Palmas", "Distribuciones", "Resolución INSS.txt"):
+        assert prohibido not in texto, prohibido
+    for exigido in ("03/03/2026", "15/01/2026", "1.523,40", "hernia discal L4-L5", "responsable de almacén", "la empresa"):
+        assert exigido in texto, exigido
+    assert len(r["hechos"]) == 4                               # el repetido (3/3/26) se ha quitado
+    assert [h["fecha"] for h in r["hechos"][:2]] == ["15/01/2026", "03/03/2026"]
+    assert r["hechos"][2]["pagina"] == 1                       # una página que no existe pasa a la del trozo
+    assert os.path.getsize(r["pdf"]) > 1000
+    with zipfile.ZipFile(r["docx"]) as z:
+        xml.dom.minidom.parseString(z.read("word/document.xml"))
+        assert "Marta" not in z.read("word/document.xml").decode("utf-8")
+    assert not os.path.exists(os.path.splitext(r["docx"])[0] + ".json")   # la clave de archivos no va junto al Word
+    assert sintetico.previos(99) and sintetico.cargar(99, r["id"])["texto"] == texto
+    limpio = sintetico.limpiar("Doña Ana Gil, de Tías, con domicilio en Calle Mayor 3, Arrecife, 28 de noviembre de 2026. La trabajadora "
+                               "nació el 01/02/1970.", [{"texto": "Ana Gil", "tipo": "PERSONA"}, {"texto": "01/02/1970", "tipo": "F_NACIMIENTO"}])
+    assert "28 de noviembre de 2026" in limpio and "1970" not in limpio and "Doña" not in limpio and "Tías" not in limpio
+    assert "La persona trabajadora" in limpio

@@ -562,3 +562,16 @@ body.mesa-ocupada .pag-marco img { opacity: .6; }
 /* La capa de texto no puede salirse de la página (creaba una franja estrecha con barras de desplazamiento). */
 .pag-marco { overflow: hidden; }
 .texto-capa { overflow: hidden; }
+
+/* 0.9.0 · caso sintético */
+.docs-cab-botones { display: flex; gap: 6px; align-items: center; }
+.sint-listo { padding: 10px 12px; border-radius: var(--r-medio); background: var(--verde-claro); margin: 0 0 12px; }
+.sint-botones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.sint-vista { white-space: pre-wrap; font: 13px/1.5 var(--sans); background: var(--carton); border: 1px solid var(--linea-suave); border-radius: var(--r-medio); padding: 12px 14px; max-height: 46vh; overflow: auto; margin: 0 0 10px; }
+.sint-clave { font-size: 13px; margin: 0 0 8px; }
+.sint-clave summary { cursor: pointer; color: var(--tinta-2); }
+.sint-clave ul { margin: 6px 0 0; padding-left: 20px; }
+.sint-previos { list-style: none; padding: 0; margin: 0; }
+.sint-previos li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--linea-suave); font-size: 14px; }
+.sint-otra { margin: 4px 0 0; }
+.aviso-error { padding: 10px 12px; border-radius: var(--r-medio); background: var(--rojo-claro); color: var(--rojo); margin: 0 0 12px; }
