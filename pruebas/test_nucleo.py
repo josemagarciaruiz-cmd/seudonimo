@@ -619,7 +619,7 @@ def test_caso_sintetico(tmp_path):
     assert not os.path.exists(os.path.splitext(r["docx"])[0] + ".json")   # la clave de archivos no va junto al Word
     assert sintetico.previos(99) and sintetico.cargar(99, r["id"])["texto"] == texto
     assert all(not h["comprobar"] for h in r["hechos"])
-    assert sintetico.cifras_sin_respaldo("Base de 1.705,81 € y líquido de 1.523,40 €.", ["Base reguladora 1523,40 euros"], 1) == ["1.705,81"]
+    assert sintetico.cifras_sin_respaldo("Base de 1.705,81 € e importe de 1.523,40 €.", ["Base reguladora 1523,40 euros"], 1) == ["1.705,81"]
     assert sintetico.cifras_sin_respaldo("Importe de 8.188,43 €.", ["Total 8.188, 43"], 1) == []
     limpio = sintetico.limpiar("Doña Ana Gil, de Tías, con domicilio en Calle Mayor 3, Arrecife, 28 de noviembre de 2026. La trabajadora "
                                "nació el 01/02/1970.", [{"texto": "Ana Gil", "tipo": "PERSONA"}, {"texto": "01/02/1970", "tipo": "F_NACIMIENTO"}])
@@ -675,3 +675,48 @@ def test_caso_sintetico_trozo_vacio_se_pregunta_por_paginas():
     texto = "[[Página 4]]\n%s\n[[Página 5]]\n%s\n" % ("protección de datos " * 20, "acuse de notificación " * 20)
     hechos = sintetico.Caso({"id": 1, "nombre": "x"}, [], [])._extraer(Falso(), texto)
     assert [h["pagina"] for h in hechos] == [4, 5]
+
+
+def test_caso_sintetico_filas_cifras_cruzadas_y_discrepancias():
+    """Filas por posición, cifras atribuidas al concepto equivocado y datos que no coinciden entre documentos."""
+    import formatos
+    import sintetico
+    from pdfdoc import Rect
+    filas = formatos.filas_por_posicion([(Rect(50, 100, 150, 110), "SALARIO BASE"), (Rect(50, 115, 150, 125), "PLUS TRANSPORTE"),
+                                         (Rect(300, 101, 350, 111), "1.099,98"), (Rect(300, 116, 350, 126), "156,11")])
+    assert filas.splitlines() == ["SALARIO BASE | 1.099,98", "PLUS TRANSPORTE | 156,11"]
+    pags = [filas]
+    assert sintetico.cifras_sin_respaldo("Salario base de 1.099,98 € y plus de transporte de 156,11 €.", pags, 1) == []
+    assert sintetico.cifras_sin_respaldo("Salario base de 156,11 € y plus de transporte de 1.099,98 €.", pags, 1) == ["156,11", "1.099,98"]
+    hechos = [{"hecho": "La persona trabajadora ostenta la categoría profesional de empleados administrativos en el régimen general.", "doc": 1, "pagina": 1},
+              {"hecho": "La persona trabajadora ostenta la categoría de auxiliar administrativo.", "doc": 3, "pagina": 3},
+              {"hecho": "La persona trabajadora tiene la categoría de auxiliar administrativo y antigüedad desde el 12/12/2000.", "doc": 4, "pagina": 4},
+              {"hecho": "Cuenta con antigüedad reconocida desde el 02/12/2000.", "doc": 4, "pagina": 1}]
+    d = {x["dato"]: x for x in sintetico.discrepancias(hechos)}
+    assert len(d["Categoría profesional"]["valores"]) == 2 and len(d["Fecha de antigüedad"]["valores"]) == 2
+    assert "Base reguladora" not in d
+    pie = ["REMUNERACION TOTAL | BASE CONTINGENCIAS COMUNES | TOTAL DEVENGADO\n2.237,33 | 1.705,85 | 2.237,33\nLIQUIDO A PERCIBIR\n1.900,10"]
+    assert sintetico.cifras_sin_respaldo("Total devengado de 2.237,33 € y líquido a percibir de 1.900,10 €.", pie, 1) == []
+    assert sintetico.cifras_sin_respaldo("Líquido a percibir de 1.705,85 €.", pie, 1) == ["1.705,85"]
+
+
+def test_caso_sintetico_fechas_y_generalizacion():
+    import sintetico
+    pags = ["Nómina AGOSTO 2026. Periodo del 01 al 31 de agosto de 2026. Notificado 10-04-2026. Del 11 al 30 de abril de 2026."]
+    assert sintetico.fechas_sin_respaldo("Del 01/08/2026 al 31/08/2026; el 10/04/2026; 11/04/2026 al 30/04/2026.", pags) == []
+    assert sintetico.fechas_sin_respaldo("Periodo del 01/08/2024 al 31/08/2024; 05/2026.", pags) == ["01/08/2024", "31/08/2024", "05/2026"]
+    g = sintetico.generalizacion_sintetica({"texto": "fallecimiento de su madre", "categoria": "familia", "generalizado": "hecho familiar"})
+    assert sintetico.aplicar_generalizacion("Angustia por el fallecimiento de su madre.", "fallecimiento de su madre", g) == "Angustia por el fallecimiento de un familiar."
+    d = "madre por Parkinson"
+    assert sintetico.aplicar_generalizacion("Empeoramiento de la madre por Parkinson.", d,
+                                            sintetico.generalizacion_sintetica({"texto": d, "categoria": "familia"})) == "Empeoramiento de un familiar por Parkinson."
+    assert sintetico.generalizacion_sintetica({"texto": "diestra", "categoria": "rasgo", "generalizado": "una lateralidad"}) == "diestra"
+    assert sintetico.generalizacion_sintetica({"texto": "grupo 4", "categoria": "unico", "generalizado": "un grupo"}) == "grupo 4"
+    hechos = [{"hecho": "Percibe complemento de antigüedad y diferencia de categoría o incapacidad temporal.", "doc": 5, "pagina": 3},
+              {"hecho": "Tiene la categoría de auxiliar administrativo.", "doc": 3, "pagina": 3}]
+    assert sintetico.discrepancias(hechos) == []
+    assert sintetico.fechas_sin_respaldo("Trienio 16/04/2023; 11/2021; Ley 36/2011; Ley 10/2021.",
+                                         ["12/12/2000|16/04/1999| 8 - 16/04/2023 CONSULTA EN NOVIEMBRE/2021"]) == []
+    assert sintetico.generalizacion_sintetica({"texto": "muy ansiosa, con tendencia al llanto", "categoria": "rasgo", "generalizado": "x"}) == "muy ansiosa, con tendencia al llanto"
+    assert sintetico.generalizacion_sintetica({"texto": "situación familiar", "categoria": "familia", "generalizado": "situación personal"}) == "situación familiar"
+    assert "rasgo" not in sintetico.GENERALIZAR

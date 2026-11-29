@@ -1902,6 +1902,9 @@ function pintarSintetico() {
         <button type="button" class="boton-texto" data-sint-mostrar="${esc(c.pdf)}">${EN_MAC ? "Ver en el Finder" : "Ver en su carpeta"}</button>
       </div>
       <pre class="sint-vista" tabindex="0">${esc(c.texto)}</pre>
+      ${(c.discrepancias || []).length ? `<p class="sint-dudosos">${c.discrepancias.length === 1 ? "Un dato no coincide" : c.discrepancias.length + " datos no coinciden"} entre documentos (${c.discrepancias.map((d) => esc(d.dato.toLowerCase())).join(", ")}): están al final del informe para que los compruebes.</p>` : ""}
+      ${(c.generalizado || []).length ? `<details class="sint-clave"><summary>Lo que se ha dicho de forma más general para que no se reconozca a la persona (solo lo ves tú)</summary>
+        <ul>${c.generalizado.map((g) => `<li>«${esc(g.texto)}» → «${esc(g.generalizado)}»</li>`).join("")}</ul></details>` : ""}
       <details class="sint-clave"><summary>¿Qué archivo es cada «Doc.»? (solo lo ves tú, no va en el informe)</summary>
         <ul>${c.documentos.map((x) => `<li>Doc. ${x.n}: ${esc(x.nombre || "")}</li>`).join("")}</ul></details>
       <p class="nota">Antes de pegarlo en otra IA, léelo: si ves algo que identifique a alguien, bórralo en el Word o en el texto copiado.</p>

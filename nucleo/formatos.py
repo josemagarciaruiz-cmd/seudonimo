@@ -419,6 +419,65 @@ def _paginas_pdf(ruta, progreso=None, verificar=False, dpi=None, mostrar=False):
     return partes
 
 
+def filas_por_posicion(segmentos):
+    """Reconstruye las filas de una página a partir de trozos de texto con su caja [(Rect, texto)]:
+    junta lo que está a la misma altura y lo ordena de izquierda a derecha. Un hueco grande entre
+    trozos de la misma fila se marca con « | » (columnas de una tabla). El OCR de una nómina escaneada
+    lee por columnas (primero todos los conceptos y luego todas las cifras); así cada concepto vuelve
+    a quedar en la misma línea que sus importes."""
+    segs = [(r, t.strip()) for r, t in segmentos if t and t.strip() and r.height > 0]
+    segs.sort(key=lambda s: ((s[0].y0 + s[0].y1) / 2, s[0].x0))
+    filas = []                       # [y0, y1, [(rect, texto)]]
+    for r, t in segs:
+        cy, h = (r.y0 + r.y1) / 2, r.height
+        mejor = None
+        for f in filas[-6:]:          # solo las filas cercanas: la lista va ordenada por altura
+            fh = f[1] - f[0]
+            if abs(cy - (f[0] + f[1]) / 2) <= 0.45 * max(min(h, fh), 1):
+                mejor = f
+                break
+        if mejor is None:
+            filas.append([r.y0, r.y1, [(r, t)]])
+        else:
+            mejor[0], mejor[1] = min(mejor[0], r.y0), max(mejor[1], r.y1)
+            mejor[2].append((r, t))
+    res = []
+    for y0, y1, trozos in sorted(filas, key=lambda f: (f[0] + f[1]) / 2):
+        trozos.sort(key=lambda s: s[0].x0)
+        linea, x_fin, alto = "", None, max(1.0, y1 - y0)
+        for r, t in trozos:
+            if x_fin is None:
+                linea = t
+            else:
+                linea += (" | " if r.x0 - x_fin > 1.5 * alto else " ") + t
+            x_fin = r.x1
+        res.append(linea)
+    return "\n".join(res)
+
+
+def paginas_por_filas(ruta, ext):
+    """Como extraer_paginas, pero en los PDF escaneados cada página se devuelve fila a fila según la
+    posición del texto (tablas, nóminas, bases de cotización). Para el resto, lo de siempre."""
+    if ext != ".pdf":
+        return extraer_paginas(ruta, ext)
+    with _abrir_pdf(ruta) as doc:
+        escaneadas = [p.number for p in doc if necesita_ocr(p, False)]
+        if escaneadas and not ocr.DISPONIBLE:
+            raise ErrorFormato("El PDF tiene páginas escaneadas y el OCR no está disponible en este equipo.")
+        partes = []
+        for page in doc:
+            if page.number in escaneadas:
+                lineas = ocr.leer_pagina(page, (ruta, page.number))
+                partes.append(filas_por_posicion([(l["rect"], l["texto"]) for l in lineas]))
+            else:
+                t = page.get_text()
+                lineas = _ocr_imagenes(page, (ruta, page.number))
+                if lineas:
+                    t = t + "\n" + "\n".join(l["texto"] for l in lineas)
+                partes.append(t)
+    return partes
+
+
 # ---------------------------------------------------------------- escritura
 
 def aplicar(origen, destino, ext, mapa, opciones=None):

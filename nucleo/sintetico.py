@@ -17,6 +17,7 @@ import threading
 import time
 
 import correo
+import contexto
 import formatos
 import motor
 import proveedores
@@ -26,6 +27,12 @@ from version import VERSION
 TAM = 4500                    # letras de original por llamada al modelo
 SALIDA_HECHOS = 3000          # tope de tokens de cada respuesta: sin él, el modelo puede quedarse repitiendo sin fin
 SALIDA_RESUMEN = 2500
+# lo que «Comprobar riesgo» generaliza solo en el caso sintético: lo que delata a la persona en su entorno y no
+# suele hacer falta para el caso (la edad, las fechas, los importes, el puesto y la salud se quedan tal cual)
+GENERALIZAR = {"familia", "nacionalidad", "unico", "lugar"}
+CLINICO = re.compile(r"(?i)ansi|depres|llant|l[áa]bil|s[íi]ntom|trastorn|diagn[óo]st|dolor|taquicard|insomn|angustia|p[áa]nico|"
+                     r"tembl|desesperanz|frustraci|psic|psiq|patolog|lesi[óo]n|fractur|limitaci|secuela|tratamiento|medicaci|"
+                     r"enfermedad|incapacidad|baja|discapacidad|minusval")
 CARPETA = "Casos sintéticos"
 
 TIPOS = {
@@ -73,7 +80,7 @@ NO ESCRIBAS NUNCA:
 
 NO EXTRAIGAS el texto genérico de los impresos: obligaciones o plazos de la declaración de la renta, protección de datos, instrucciones de notificación electrónica o de acceso a la sede, horas de acceso, pies de recurso repetidos.
 
-NÓMINAS, CERTIFICADOS Y MOVIMIENTOS: de cada nómina, UN solo hecho con el periodo, el total devengado, la base de cotización por contingencias comunes y el líquido, y los complementos de antigüedad, categoría o incapacidad temporal si los hay; nada de cuotas de la empresa ni de deducciones una a una. De un certificado fiscal, un hecho con lo percibido y lo retenido en el ejercicio. De los movimientos bancarios, solo los cobros de prestaciones, uno por cobro.
+NÓMINAS, CERTIFICADOS Y MOVIMIENTOS: de cada nómina, UN solo hecho con el periodo, el total devengado, la base de cotización por contingencias comunes y el líquido, y los complementos de antigüedad, categoría o incapacidad temporal si los hay; nada de cuotas de la empresa ni de deducciones una a una. No confundas el LÍQUIDO A PERCIBIR con el TOTAL A DEDUCIR ni con la base de retención: si no ves claro qué cifra es cada una, no la pongas. De un certificado fiscal, un hecho con lo percibido y lo retenido en el ejercicio. De los movimientos bancarios, solo los cobros de prestaciones, uno por cobro.
 
 TIPO: usa «retribucion» para nóminas, bases de cotización, certificados fiscales y cobros; «prestacion» para lo que reconoce o paga la Seguridad Social; «medico» para todo lo clínico.
 
@@ -147,7 +154,7 @@ def _paginas(a):
         return [correo.msg_a_texto(ruta)[0]]
     if ext == ".zip":
         return [correo.chat_de_zip(ruta)[0] or ""]
-    return formatos.extraer_paginas(ruta, ext)
+    return formatos.paginas_por_filas(ruta, ext)
 
 
 def _trozos(paginas):
@@ -213,9 +220,9 @@ PROFESIONES = {"administrativa": "administrativo", "limpiadora": "limpiador", "c
                "gobernanta": "gobernante", "ayudanta": "ayudante", "encargada": "encargado", "operaria": "operario",
                "peona": "peón", "oficiala": "oficial", "vendedora": "vendedor", "teleoperadora": "teleoperador",
                "cuidadora": "cuidador", "gerocultora": "gerocultor", "auxiliar administrativa": "auxiliar administrativo",
-               "técnica": "técnico", "jefa": "jefe", "directora": "director", "coordinadora": "coordinador",
+               "jefa": "jefe", "directora": "director", "coordinadora": "coordinador",
                "supervisora": "supervisor", "conductora": "conductor", "monitora": "monitor", "educadora": "educador",
-               "profesora": "profesor", "maestra": "maestro", "abogada": "abogado", "médica": "médico", "psicóloga": "psicólogo",
+               "profesora": "profesor", "maestra": "maestro", "abogada": "abogado", "psicóloga": "psicólogo",
                "fisioterapeuta": "fisioterapeuta", "contable": "contable", "socorrista": "socorrista"}
 RX_PROFESION = re.compile(r"(?i)\b(?:(la|una|esta|dicha)\s+)?(%s)\b" % "|".join(re.escape(k) for k in sorted((k for k, v in PROFESIONES.items() if k != v), key=len, reverse=True)))
 
@@ -390,7 +397,9 @@ class Caso:
             unicos.append(h)
         unicos.sort(key=lambda h: (_clave_fecha(h["fecha"]), h["doc"], h["pagina"]))
         for h in unicos:
-            h["comprobar"] = cifras_sin_respaldo(h["hecho"], docs[h["doc"] - 1]["paginas"], h["pagina"])
+            pags = docs[h["doc"] - 1]["paginas"]
+            h["comprobar"] = cifras_sin_respaldo(h["hecho"], pags, h["pagina"]) + \
+                fechas_sin_respaldo(h["hecho"] + (" " + h["fecha"] if h["fecha"] and h["fecha"] not in h["hecho"] else ""), pags)
         if not unicos:
             raise RuntimeError("No he encontrado hechos en los documentos. ¿Se pueden leer (no están protegidos ni en blanco)?")
 
@@ -429,10 +438,28 @@ class Caso:
             for h in unicos:
                 h["hecho"] = limpiar(h["hecho"], extra)
 
+        self._comprobar()
+        self._paso(0.97, "Comprobando si se podría reconocer a la persona…")
+        generalizado = []
+        try:
+            riesgo = contexto.analizar("\n".join([resumen] + [h["hecho"] for h in unicos]), modelo=self.modelo,
+                                       cancelado=lambda: self._cancelar,
+                                       progreso=lambda i, n: self._paso(0.97 + 0.02 * i / max(1, n), "Comprobando si se podría reconocer a la persona: parte %d de %d…" % (i, n)))
+            for x in sorted(riesgo["hallazgos"], key=lambda x: -len(x["texto"])):
+                x["generalizado"] = generalizacion_sintetica(x)
+                if x["categoria"] in GENERALIZAR and x.get("generalizado") and x["texto"] != x["generalizado"]:
+                    resumen = aplicar_generalizacion(resumen, x["texto"], x["generalizado"])
+                    for h in unicos:
+                        h["hecho"] = aplicar_generalizacion(h["hecho"], x["texto"], x["generalizado"])
+                    generalizado.append({"categoria": x.get("nombre_categoria", x["categoria"]), "texto": x["texto"],
+                                         "generalizado": x["generalizado"]})
+        except Exception:  # noqa  (si el análisis falla, el informe se guarda igual)
+            pass
+
         en_hechos = {_norm_cifra(x) for h in unicos for x in RX_IMPORTE.findall(h["hecho"])}
         resumen_comprobar = sorted({x for x in RX_IMPORTE.findall(resumen) if _norm_cifra(x) not in en_hechos})
         caso = {
-            "resumen_comprobar": resumen_comprobar,
+            "resumen_comprobar": resumen_comprobar, "generalizado": generalizado, "discrepancias": discrepancias(unicos),
             "fecha": time.strftime("%d/%m/%Y %H:%M"), "version": VERSION, "modelo": self.modelo,
             "documentos": [{"n": d["n"], "tipo": _tipo_doc(d["ext"]), "paginas": len(d["paginas"]), "nombre": d["nombre"], "id": d["id"]} for d in docs],
             "resumen": resumen, "cuestiones": cuestiones, "hechos": unicos,
@@ -485,7 +512,114 @@ def cifras_sin_respaldo(hecho, paginas, pagina):
     if not cifras or not paginas:
         return []
     en_doc = {_norm_cifra(x) for x in RX_CIFRA_OCR.findall(" ".join(paginas))}
-    return [x for x in dict.fromkeys(cifras) if _norm_cifra(x) not in en_doc]
+    malas = [x for x in dict.fromkeys(cifras) if _norm_cifra(x) not in en_doc]
+    return malas + [x for x in cifras_fuera_de_fila(hecho, paginas, pagina) if x not in malas]
+
+
+MESES_N = {m: i for i, m in enumerate("enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split(), 1)}
+MESES_N["setiembre"] = 9
+_MES = "|".join(MESES_N)
+_MES_ABREV = r"(?:%s|ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)\.?" % _MES
+
+
+def _mes(m):
+    m = m.lower().rstrip(".")
+    return MESES_N.get(m) or next(v for k, v in MESES_N.items() if k.startswith(m[:3]))
+
+
+def _anio(a):
+    a = int(a)
+    return a + 2000 if a < 70 else a + 1900 if a < 100 else a
+
+
+def fechas_del_documento(texto):
+    """(días, meses): fechas exactas (d, m, a) y meses (m, a) que aparecen en el texto, escritas de cualquier forma."""
+    dias, meses = set(), set()
+    # con lookahead para no perder una fecha pegada a otro número («8 - 16/04/2023»), y el mismo separador dos veces
+    for d, _, m, a in re.findall(r"(?=(?<!\d)(\d{1,2}) ?([/.-]) ?(\d{1,2}) ?\2 ?(\d{4}|\d{2})(?!\d))", texto):
+        if 1 <= int(m) <= 12 and 1 <= int(d) <= 31:
+            dias.add((int(d), int(m), _anio(a)))
+            meses.add((int(m), _anio(a)))
+    for d1, d2, m, a in re.findall(r"(?i)(\d{1,2})(?:\s+(?:al|a|y)\s+(\d{1,2}))?\s+de\s+(%s)\s+(?:de(?:l)?\s+)?(\d{4})" % _MES, texto):
+        for d in (d1, d2):
+            if d:
+                dias.add((int(d), MESES_N[m.lower()], int(a)))
+        meses.add((MESES_N[m.lower()], int(a)))
+    for m, a in re.findall(r"(?i)\b(%s)\s*(?:de(?:l)?\s+|[/-]\s?)?(\d{4}|\d{2})\b" % _MES_ABREV, texto):
+        meses.add((_mes(m), _anio(a)))
+    for m, a in re.findall(r"(?<![\d/.-])(\d{1,2})\s?[/.-]\s?(\d{4})(?!\d)", texto):
+        if 1 <= int(m) <= 12:
+            meses.add((int(m), int(a)))
+    return dias, meses
+
+
+def fechas_sin_respaldo(hecho, paginas):
+    """Fechas del hecho que no están en el documento original. El primer o el último día de un mes valen si
+    el documento nombra ese mes (periodos de nómina: «agosto 2026» → «01/08/2026 al 31/08/2026»)."""
+    if not paginas:
+        return []
+    dias, meses = fechas_del_documento(" ".join(paginas))
+    res = []
+    for d, m, a in re.findall(r"(?<!\d)(\d{2})/(\d{2})/(\d{4})(?!\d)", hecho):
+        d, m, a = int(d), int(m), int(a)
+        if (d, m, a) in dias or ((d == 1 or d >= 28) and (m, a) in meses):
+            continue
+        res.append("%02d/%02d/%04d" % (d, m, a))
+    for x in re.finditer(r"(?<![\d/])(\d{2})/(\d{4})(?!\d)", hecho):
+        m, a = x.group(1), x.group(2)
+        if not 1 <= int(m) <= 12 or re.search(r"(?i)(?:ley|decreto|orden|real|rdl?|lo|org[áa]nica|sentencia|recurso|auto|n\.?[ºo°]|"
+                                                  r"expediente|art[íi]culo|directiva|reglamento)\W{0,3}(?:\w+\W{1,3}){0,2}$", hecho[:x.start()]):
+            continue                       # «Ley 36/2011», «RDL 8/2015»: no son meses
+        if (int(m), int(a)) not in meses:
+            res.append("%s/%s" % (m, a))
+    return list(dict.fromkeys(res))
+
+
+# conceptos de nómina y de certificado que tienen su propia fila (rótulo e importes en la misma línea)
+CONCEPTOS = [
+    (r"salario\s+base", r"SALAR|SUELDO"),
+    (r"plus\s+de\s+transporte|plus\s+transporte", r"TRANSP|PLUS\s+DE\s+T"),
+    (r"(?:complemento\s+(?:de|por)\s+)?antig[üu]edad(?!\s+(?:reconocida|desde|de\s+trabajo|en\s+la\s+empresa|laboral))", r"ANTIG"),
+    (r"diferencia\s+de\s+categor[íi]a", r"DIFEREN"),
+    (r"prorrata", r"PRORR|RORRAT|P\.?\s?EXTRA"),
+    (r"retenci[óo]n(?:es)?(?:\s+(?:por|de|del))?\s+(?:el\s+)?irpf|retenci[óo]n(?:es)?\s+practicadas?", r"RETENC|IRPF|RETENCI"),
+    (r"l[íi]quido(?:\s+a\s+percibir)?", r"L[IÍ1]QU|PERCIBIR"),
+    (r"total\s+devengado", r"DEVENG"),
+]
+RX_CONCEPTOS = [(re.compile(r"(?i)\b(?:%s)\b[^.;:]{0,45}?(%s)" % (a, RX_IMPORTE.pattern)), re.compile(b, re.I)) for a, b in CONCEPTOS]
+
+
+def cifras_fuera_de_fila(hecho, paginas, pagina):
+    """Importes que el hecho atribuye a un concepto («salario base de 1.099,98 €») y que en la página citada
+    (o sus vecinas) no están en la fila de ese concepto ni en las dos de debajo de su rótulo: el modelo los ha cruzado."""
+    if not paginas or not 1 <= pagina <= len(paginas):
+        return []
+    filas = [l for k in (pagina - 1, pagina - 2, pagina) if 0 <= k < len(paginas) for l in [None] + paginas[k].splitlines()]
+    res = []
+    for rx, rotulo in RX_CONCEPTOS:
+        for m in rx.finditer(hecho):
+            cifra = _norm_cifra(m.group(1))
+            vista, bien = False, False
+            for i, l in enumerate(filas):
+                if l is None or cifra not in {_norm_cifra(x) for x in RX_CIFRA_OCR.findall(l)}:
+                    continue
+                vista = True
+                if rotulo.search(l):
+                    bien = True
+                    break
+                # rótulos en una fila y cifras debajo (pie de nómina, certificado): se mira hasta dos filas
+                # más arriba, pero sin pasar por otra fila con importes (sería otra línea de la tabla)
+                for j in (i - 1, i - 2):
+                    if j < 0 or not filas[j] or RX_CIFRA_OCR.search(filas[j]):
+                        break
+                    if rotulo.search(filas[j]):
+                        bien = True
+                        break
+                if bien:
+                    break
+            if vista and not bien and m.group(1) not in res:
+                res.append(m.group(1))
+    return res
 
 
 def fuente(h):
@@ -500,8 +634,93 @@ def fuente(h):
 AVISO = ("Caso sintético elaborado en local por Seudónimo a partir de los documentos del expediente. Conserva las fechas, "
          "importes, datos médicos y demás hechos necesarios para trabajar el caso y omite los datos que permitirían "
          "identificar a las personas. Revíselo antes de usarlo: lo ha redactado un modelo de IA y cada hecho indica de qué "
-         "documento y página procede. Si un hecho dice «comprobar», alguna de sus cifras no aparece tal cual en el original: "
-         "compruébela antes de usarla.")
+         "documento y página procede. Si un hecho dice «comprobar», alguna de sus cifras no aparece tal cual en el original "
+         "o no está en la fila del concepto al que se atribuye: compruébela antes de usarla. Los detalles personales que "
+         "no hacen falta para el caso (situación familiar, origen, rasgos) se escriben de forma más general.")
+
+
+ATRIBUTOS = [
+    ("Categoría profesional", re.compile(r"(?i)categor[íi]a(?:\s+profesional)?\s+(?:de\s+|como\s+)?([a-záéíóúñ][^.,;()\d]{3,60}?)(?=\s+(?:y|en|con|desde|para|que|el|la|del)\b|[.,;()]|$)"), "texto"),
+    ("Fecha de antigüedad", re.compile(r"(?i)antig[üu]edad[^.;]{0,40}?(\d{2}/\d{2}/\d{4})"), "fecha"),
+    ("Fecha de alta", re.compile(r"(?i)\bfecha\s+de\s+alta[^.;]{0,25}?(\d{2}/\d{2}/\d{4})"), "fecha"),
+    ("Base reguladora", re.compile(r"(?i)base\s+reguladora[^.;]{0,30}?(%s)" % RX_IMPORTE.pattern), "cifra"),
+    ("Grado o contingencia", re.compile(r"(?i)\b(?:por\s+)?(enfermedad\s+com[úu]n|accidente\s+no\s+laboral|accidente\s+de\s+trabajo|enfermedad\s+profesional)\b"), "texto"),
+]
+_RUIDO_CATEGORIA = re.compile(r"(?i)^(?:la|el|una|un)\s+|\s+(?:del|de\s+la|en\s+el)\s+r[ée]gimen.*$")
+
+
+PARENTESCO = re.compile(r"(?i)\b(?:(?:su|la|el|sus|los|las|al|del|de\s+la|de\s+su|a\s+su|a\s+la)\s+)?(madre|padre|hij[oa]s?|herman[oa]s?|espos[oa]|marido|mujer|pareja|"
+                        r"abuel[oa]s?|nieto?a?s?|t[íi][oa]s?|suegr[oa]s?|cuñad[oa]s?|primo?a?s?|sobrin[oa]s?|progenitor(?:a|es)?)\b")
+
+
+def generalizacion_sintetica(x):
+    """Cómo se generaliza un hallazgo de «Comprobar riesgo» en el caso sintético. La situación familiar se
+    escribe sin parentesco («la madre» → «un familiar»), que conserva lo que pasó (un fallecimiento, una
+    enfermedad) sin decir quién; la lateralidad no se toca (cuenta en muchas incapacidades) y «única» solo
+    se generaliza si de verdad dice que es la única o la más… del entorno."""
+    t, cat = x["texto"], x["categoria"]
+    if cat != "familia" and CLINICO.search(t):
+        return t                         # lo clínico es el caso: nunca se generaliza
+    if cat == "rasgo" and re.search(r"(?i)diestr|zurd|lateralidad|ambidiestr", t):
+        return t
+    if cat == "unico" and not re.search(r"(?i)\b(?:únic[oa]s?|unic[oa]s?|sol[oa]\b|m[aá]s\s)", t):
+        return t
+    if cat == "familia":
+        def f(m):
+            pre = m.group(0)[:m.start(1) - m.start(0)].lower().strip()
+            return ("de un familiar" if pre.startswith("de") or pre == "del" else "a un familiar" if pre.startswith("a") else "un familiar")
+        nuevo = PARENTESCO.sub(f, t)
+        return nuevo                     # sin parentesco no hay nada que quitar («situación familiar» se queda)
+    return x.get("generalizado") or t
+
+
+def aplicar_generalizacion(texto, dato, general):
+    """Cambia el dato por su forma general cuidando el artículo de delante: «de la madre por…» con
+    «un familiar por…» queda «de un familiar por…», no «de la un familiar»."""
+    if not re.match(r"(?i)un[ao]?\s", general):
+        return texto.replace(dato, general)
+    rx = re.compile(r"(?i)(?:\b(de\s+la|de\s+las|de\s+los|del|de\s+su|de\s+sus|a\s+la|a\s+su|al|la|el|las|los|su|sus)\s+)?" + re.escape(dato))
+
+    def f(m):
+        art = (m.group(1) or "").lower()
+        pre = "de " if art.startswith("de") else "a " if art.startswith("a") else ""
+        if m.group(0)[:1].isupper() and not pre:
+            return general[0].upper() + general[1:]
+        return (m.group(0)[0] if pre and m.group(0)[0].isupper() else "") + (pre[1:] if pre and m.group(0)[0].isupper() else pre) + general
+    return rx.sub(f, texto)
+
+
+def discrepancias(hechos):
+    """Datos que deberían ser uno solo (categoría, antigüedad, base reguladora…) y aparecen con valores
+    distintos en documentos distintos: [{"dato", "valores": [{"valor", "fuentes"}]}]."""
+    res = []
+    for nombre, rx, clase in ATRIBUTOS:
+        vistos = {}
+        for h in hechos:
+            for m in rx.finditer(h["hecho"]):
+                v = m.group(1).strip()
+                if nombre == "Categoría profesional" and (re.search(r"(?i)diferencia\s+de\s*$", h["hecho"][:m.start()][-20:])
+                                                          or re.match(r"(?i)(?:o|y|e|u|-)\b", v)):
+                    continue
+                if clase == "texto":
+                    v = _RUIDO_CATEGORIA.sub("", v).strip().lower()
+                    clave = motor.clave(re.sub(r"(?i)\b(?:de|con|en|los|las|el|la)\b", " ", v))
+                    clave = re.sub(r"s\b", "", re.sub(r"\s+", " ", clave)).strip()   # «empleados administrativos» = «empleado administrativo»
+                else:
+                    clave = _norm_cifra(v)
+                if len(clave) < 3:
+                    continue
+                e = vistos.setdefault(clave, {"valor": v, "fuentes": [], "docs": set()})
+                if fuente_corta(h) not in e["fuentes"]:
+                    e["fuentes"].append(fuente_corta(h))
+                e["docs"].add(h["doc"])
+        if len(vistos) > 1:
+            res.append({"dato": nombre, "valores": [{"valor": e["valor"], "fuentes": e["fuentes"][:4]} for e in vistos.values()]})
+    return res
+
+
+def fuente_corta(h):
+    return "Doc. %d · pág. %d" % (h["doc"], h["pagina"])
 
 
 def secciones(caso):
@@ -528,6 +747,11 @@ def como_texto(caso):
         l.append(titulo.upper())
         for h in hechos:
             l.append("- %s%s (%s)" % (("%s · " % h["fecha"]) if h["fecha"] else "", h["hecho"], fuente(h)))
+        l.append("")
+    if caso.get("discrepancias"):
+        l.append("DATOS QUE NO COINCIDEN ENTRE DOCUMENTOS (COMPRUÉBELOS)")
+        for d in caso["discrepancias"]:
+            l.append("- %s: %s" % (d["dato"], "; ".join("«%s» (%s)" % (v["valor"], ", ".join(v["fuentes"])) for v in d["valores"])))
         l.append("")
     if caso["cuestiones"]:
         l.append("CUESTIONES A ANALIZAR")
@@ -576,6 +800,11 @@ def escribir_pdf(caso, ruta):
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, linea),
                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         h.append(t)
+    if caso.get("discrepancias"):
+        h.append(Paragraph("Datos que no coinciden entre documentos", h2))
+        h.append(Paragraph("El mismo dato aparece con valores distintos según el documento; compruébelo en los originales.", sub))
+        for d in caso["discrepancias"]:
+            h.append(Paragraph("<b>%s:</b> %s" % (e(d["dato"]), e("; ".join("«%s» (%s)" % (v["valor"], ", ".join(v["fuentes"])) for v in d["valores"]))), base))
     if caso["cuestiones"]:
         h.append(Paragraph("Cuestiones a analizar", h2))
         h.append(Paragraph("Propuestas por el modelo a partir de los hechos; revíselas.", sub))
@@ -650,6 +879,10 @@ def escribir_docx(caso, ruta):
     for titulo, hechos in secciones(caso):
         cuerpo.append(par(run(titulo), "Heading1"))
         cuerpo.append(tabla([[(h["fecha"] or "—", True, None, 19), (h["hecho"], False, None, 19), (fuente(h), False, "78716C", 15)] for h in hechos]))
+    if caso.get("discrepancias"):
+        cuerpo.append(par(run("Datos que no coinciden entre documentos"), "Heading1"))
+        cuerpo.append(par(run("El mismo dato aparece con valores distintos según el documento; compruébelo en los originales.", color="57534E", tam=17, cursiva=True)))
+        cuerpo += [par(run(d["dato"] + ": ", negrita=True) + run("; ".join("«%s» (%s)" % (v["valor"], ", ".join(v["fuentes"])) for v in d["valores"]))) for d in caso["discrepancias"]]
     if caso["cuestiones"]:
         cuerpo.append(par(run("Cuestiones a analizar"), "Heading1"))
         cuerpo.append(par(run("Propuestas por el modelo a partir de los hechos; revíselas.", color="57534E", tam=17, cursiva=True)))

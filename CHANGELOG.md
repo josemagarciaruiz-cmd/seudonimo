@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.9.2 · 29 de noviembre de 2026
+
+Tres mejoras de fiabilidad del caso sintético:
+
+- **Las tablas escaneadas se leen por filas.** El OCR de una nómina escaneada lee por columnas: primero todos los conceptos y luego una ristra de cifras sueltas, así que el modelo no sabía qué cifra era de qué concepto e intercambiaba importes. Ahora cada página escaneada se recompone por la posición del texto: «SALARIO BASE | unidades | precio | importe» vuelve a estar en una sola línea, y la fila de cifras queda justo debajo de la de sus rótulos.
+- **Cada cifra, en la fila de su concepto; cada fecha, en su documento.** Además de buscar cada importe en el original, se comprueba que el que el hecho atribuye al salario base, al plus de transporte, a la antigüedad, a la retención, al líquido o al total devengado esté en la fila de ese concepto o bajo su rótulo; y que cada fecha esté en el documento (o, si es el primer o el último día de un mes, que el documento nombre ese mes). En la prueba cazó tres nóminas en las que el modelo había dado como «líquido» el «total a deducir», y un «agosto de 2024» que era de 2026. Lo que no cuadra lleva «comprobar».
+- **Datos que no coinciden entre documentos.** Si la categoría profesional, la fecha de antigüedad, la de alta, la base reguladora o la contingencia salen con valores distintos según el documento, el informe lo dice en una sección propia con cada valor y su fuente («empleados administrativos» en el Doc. 1, «auxiliar administrativo» en el Doc. 3), en lugar de quedarse con uno.
+- **«Comprobar riesgo» sobre el propio informe.** Antes de guardarlo se analiza si alguien del entorno podría reconocer a la persona y se generaliza lo que no hace falta para el caso: la situación familiar se escribe sin parentesco («el fallecimiento de su madre» → «el fallecimiento de un familiar», que conserva el duelo), el origen, y el ser «la única» o «la más…». La edad, las fechas, los importes, el puesto, la lateralidad y todo lo clínico (síntomas, diagnósticos, tratamientos) se quedan siempre: en una prueba, el análisis quiso convertir la descripción de los síntomas en «una descripción de sintomatología», y por eso lo clínico queda excluido. En la ventana se ve qué se ha generalizado (solo lo ves tú).
+- Tarda algo más (en la prueba de 35 páginas, unos 20 minutos en lugar de 13).
+
 ## 0.9.1 · 29 de noviembre de 2026
 
 Ajustes del caso sintético tras probarlo con un expediente real de incapacidad permanente de 35 páginas escaneadas:
