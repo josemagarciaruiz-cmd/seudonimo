@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.9.3 · 29 de noviembre de 2026
+
+- **Aviso cuando macOS pide permiso.** La primera vez, y tras cada actualización, macOS pregunta si Seudónimo puede leer el Escritorio, Documentos o Descargas; mientras ese aviso está abierto (a veces detrás de otras ventanas) la lectura se queda parada sin dar error, y el caso sintético se quedaba en «Leyendo el documento 1 de 7». Ahora, si abrir un archivo tarda más de cuatro segundos, la ventana dice qué carpeta está esperando permiso y que hay que pulsar «Permitir»; en cuanto se concede, sigue sola.
+
 ## 0.9.2 · 29 de noviembre de 2026
 
 Tres mejoras de fiabilidad del caso sintético:

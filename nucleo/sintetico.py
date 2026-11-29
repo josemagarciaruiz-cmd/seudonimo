@@ -360,6 +360,31 @@ class Caso:
                 b = previa[-1] + "\n" + b         # que la segunda mitad sepa en qué página está
         return self._extraer(prov, a, nivel + 1) + self._extraer(prov, b, nivel + 1)
 
+    def _esperar_permiso(self, ruta, i):
+        """macOS pide permiso la primera vez (y tras cada actualización) para leer el Escritorio, Documentos o
+        Descargas, y mientras el aviso está abierto la lectura se queda parada sin error. Si abrir el archivo
+        tarda, se dice en la ventana qué pasa y qué hay que pulsar."""
+        hecho = threading.Event()
+
+        def abrir():
+            try:
+                with open(ruta, "rb") as f:
+                    f.read(1)
+            except OSError:
+                pass
+            hecho.set()
+        threading.Thread(target=abrir, daemon=True).start()
+        if hecho.wait(4):
+            return
+        carpeta = os.path.basename(os.path.dirname(ruta)) or ruta
+        self.estado["mensaje"] = ("Esperando permiso para leer «%s». Busca el aviso de macOS «Seudónimo quiere acceder a…» "
+                                  "(puede estar detrás de otras ventanas) y pulsa «Permitir»." % carpeta)
+        self.estado["permiso"] = True
+        while not hecho.wait(1):
+            self._comprobar()
+        self.estado.pop("permiso", None)
+        self._paso(self.estado["progreso"], "Leyendo el documento %d de %d…" % (i, len(self.archivos)))
+
     def _comprobar(self):
         if self._cancelar:
             raise Cancelado()
@@ -370,6 +395,7 @@ class Caso:
         for i, a in enumerate(self.archivos, 1):
             self._comprobar()
             self._paso(0.02 + 0.13 * (i - 1) / max(1, len(self.archivos)), "Leyendo el documento %d de %d…" % (i, len(self.archivos)))
+            self._esperar_permiso(a["ruta"], i)
             try:
                 paginas = _paginas(a)
             except Exception:  # noqa  (un documento que no se puede leer no tumba el caso)
