@@ -754,8 +754,11 @@ def test_caso_sintetico_nominas_plantillas_y_correcciones(tmp_path):
                 return {"periodo": "08/2026", "total_devengado": "2.640,00", "total_a_deducir": "560,00", "liquido": "2.080,00",
                         "base_contingencias_comunes": "2.715,00"}
             if "resumen" in props:
-                assert "faltan" in props
-                return {"resumen": "Denegación de la incapacidad.", "cuestiones": ["Plazo."], "faltan": ["Base reguladora", "Inventado"]}
+                return {"resumen": "Denegación de la incapacidad.", "cuestiones": ["Plazo."]}
+            if "constan" in props:
+                clave = props["constan"]["items"]["properties"]["dato"]["enum"]
+                assert "1. 09/04/2026" in mensajes[-1]["content"]
+                return {"constan": [{"dato": d, "hecho": 99 if d == "Edad" else 1} for d in clave if d != "Base reguladora"]}
             return {}
     antes = proveedores.actual
     proveedores.actual = lambda: Falso()
@@ -766,7 +769,7 @@ def test_caso_sintetico_nominas_plantillas_y_correcciones(tmp_path):
         proveedores.actual = antes
     assert e["fase"] == "hecho", e
     r = e["resultado"]
-    assert r["plantilla"] == "seguridad_social" and r["faltan"] == ["Base reguladora"]
+    assert r["plantilla"] == "seguridad_social" and r["faltan"] == ["Base reguladora", "Edad"]
     textos = [h["hecho"] for h in r["hechos"]]
     assert not any("560,00 €." in t and "líquido de 560,00" in t for t in textos)          # el líquido cruzado se ha sustituido
     assert any(t.startswith("Nómina de agosto de 2026") and "2.080,00" in t for t in textos)

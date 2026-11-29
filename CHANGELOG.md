@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.2 · 29 de noviembre de 2026
+
+- **«Datos que no constan», fiable.** Al preguntar al modelo qué datos faltan, daba por ausentes casi todos (en la prueba, 6 de 7 que sí estaban en el dossier). Ahora se le pregunta al revés: en qué hecho consta cada dato, con su número; falta solo lo que no sabe situar en un hecho que exista. En la prueba, de 6 «faltan» se pasó a 1 («Razones de la empresa», que de verdad no constaban: la empresa concedió la medida).
+- **Aviso de permiso también al seudonimizar.** Tras actualizar, macOS vuelve a pedir permiso para leer Descargas, Escritorio o Documentos, y la seudonimización se quedaba en «preparando una copia de trabajo…» sin decir por qué. Ahora dice qué carpeta espera permiso y qué hay que pulsar, y ese tiempo no cuenta para el tope por documento (como ya hacía el caso sintético).
+
 ## 0.10.1 · 29 de noviembre de 2026
 
 Ajustes tras probar todo con un expediente nuevo (un dossier de 10 páginas sobre una adaptación de jornada del art. 34.8 ET):

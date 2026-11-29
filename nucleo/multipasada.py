@@ -200,7 +200,32 @@ class TrabajoDocumento:
                                 "el modelo: no compartas esta copia completa. Pide solo esas páginas o seudonimiza el "
                                 "documento entero." % formatos.texto_partes(self.ext or ".pdf", pags))
 
+    def _esperar_permiso(self):
+        """macOS pide permiso la primera vez (y tras cada actualización) para leer el Escritorio, Documentos o
+        Descargas; mientras el aviso está abierto, abrir el archivo se queda parado sin error. Si tarda, se dice
+        qué hay que pulsar, y el tiempo de espera no cuenta para el tope por documento."""
+        hecho = threading.Event()
+
+        def abrir():
+            try:
+                with open(self.doc["ruta"], "rb") as f:
+                    f.read(1)
+            except OSError:
+                pass
+            hecho.set()
+        threading.Thread(target=abrir, daemon=True).start()
+        if hecho.wait(4):
+            return
+        carpeta = os.path.basename(os.path.dirname(self.doc["ruta"])) or self.doc["ruta"]
+        self.avisar(0.0, "esperando permiso para leer «%s». Busca el aviso de macOS «Seudónimo quiere acceder a…» "
+                         "(puede estar detrás de otras ventanas) y pulsa «Permitir»." % carpeta)
+        while not hecho.wait(1):
+            if self._cancelado():
+                raise Cancelado()
+        self.t0 = time.time()
+
     def _preparar(self):
+        self._esperar_permiso()
         self.avisar(0.0, "preparando una copia de trabajo…")
         orig = os.path.join(self.carpeta, "original")
         os.makedirs(orig, exist_ok=True)

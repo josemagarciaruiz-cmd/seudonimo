@@ -469,6 +469,35 @@ class Caso:
             hechos.append(dict(nueva, doc=d["n"], pagina=n))
         return hechos
 
+    def _datos_que_faltan(self, prov, hechos, clave):
+        """Los datos clave del asunto que no constan en los hechos. Preguntar «qué falta» hace que el modelo dé
+        por ausente casi todo (en una prueba, 6 de 7 que sí estaban); por eso se le pide lo contrario: en qué hecho
+        consta cada dato, con su número, y falta lo que no sabe situar en un hecho que exista."""
+        lineas, total = [], 0
+        for i, h in enumerate(hechos, 1):
+            l = "%d. %s%s" % (i, ("%s · " % h["fecha"]) if h["fecha"] else "", h["hecho"][:300])
+            if total + len(l) > 36000:
+                break
+            lineas.append(l)
+            total += len(l) + 1
+        esquema = {"type": "object", "properties": {"constan": {"type": "array", "items": {
+            "type": "object", "properties": {"dato": {"type": "string", "enum": clave}, "hecho": {"type": "integer"}},
+            "required": ["dato", "hecho"]}}}, "required": ["constan"]}
+        prompt = ("Tienes la lista numerada de HECHOS de un expediente y una lista de DATOS. Para cada DATO, di el número del hecho "
+                  "en el que consta (aunque esté dicho con otras palabras o solo en parte). Si de verdad no consta en ningún hecho, "
+                  "pon 0.\nDATOS: " + "; ".join(clave))
+        try:
+            r = prov.estructurado(self.modelo, [{"role": "system", "content": prompt},
+                                                {"role": "user", "content": "HECHOS:\n" + "\n".join(lineas)}],
+                                  esquema, opciones={"num_ctx": 16384, "num_predict": 800})
+        except Exception:  # noqa  (sin respuesta, mejor no decir nada que decir que falta todo)
+            return []
+        situados = {x.get("dato") for x in (r.get("constan") or []) if isinstance(x, dict)
+                    and isinstance(x.get("hecho"), int) and 1 <= x["hecho"] <= len(lineas)}
+        if not (r.get("constan") or []):
+            return []
+        return [x for x in clave if x not in situados]
+
     def _leer_nomina(self, prov, paginas, n):
         texto = pie_de_nomina(paginas[n - 1])
         mensajes = [{"role": "system", "content": PROMPT_NOMINA}, {"role": "user", "content": 'NÓMINA:\n"""\n' + texto + '\n"""'}]
@@ -552,20 +581,18 @@ class Caso:
             pl = PLANTILLAS[self.plantilla]
             esquema, prompt = ESQUEMA_RESUMEN, PROMPT_RESUMEN
             if pl["clave"]:
-                esquema = json.loads(json.dumps(ESQUEMA_RESUMEN))
-                esquema["properties"]["faltan"] = {"type": "array", "items": {"type": "string", "enum": pl["clave"]}}
-                esquema["required"] = esquema["required"] + ["faltan"]
-                prompt = PROMPT_RESUMEN + ("\nEs un asunto de %s. Enfoca el resumen y las cuestiones en lo que importa para ese asunto. "
-                                           "En «faltan» pon los datos de esta lista que NO aparecen en los HECHOS (si constan, no los pongas): %s."
-                                           % (pl["nombre"].lower(), "; ".join(pl["clave"])))
+                prompt = PROMPT_RESUMEN + ("\nEs un asunto de %s. Enfoca el resumen y las cuestiones en lo que importa para ese asunto."
+                                           % pl["nombre"].lower())
             r = prov.estructurado(self.modelo, [{"role": "system", "content": prompt},
                                                 {"role": "user", "content": "HECHOS:\n" + lista}],
                                   esquema, opciones={"num_ctx": 16384, "num_predict": SALIDA_RESUMEN})
             resumen = limpiar(str(r.get("resumen", "")), self.mapa)
             cuestiones = [limpiar(str(c), self.mapa) for c in (r.get("cuestiones") or []) if str(c).strip()][:8]
-            faltan = [x for x in (r.get("faltan") or []) if x in pl["clave"]]
         except Exception:  # noqa  (sin resumen, el informe sigue sirviendo)
             pass
+        if PLANTILLAS[self.plantilla]["clave"]:
+            self._comprobar()
+            faltan = self._datos_que_faltan(prov, unicos, PLANTILLAS[self.plantilla]["clave"])
 
         self._comprobar()
         self._paso(0.93, "Repasando que no quede ningún dato que identifique…")
