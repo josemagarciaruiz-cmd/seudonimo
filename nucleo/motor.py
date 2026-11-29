@@ -102,6 +102,8 @@ REGLAS = [
     # cuenta bancaria sin IBAN: 20 cifras (entidad, oficina, control, cuenta), con o sin separadores
     ("IBAN", re.compile(r"(?<![\d.,/-])\d{4}[\s.\-]?\d{4}[\s.\-]?\d{2}[\s.\-]?\d{10}(?![\d.,/-])")),
     ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
+    # correo sin dominio («nombre.apellido@», el documento lo corta o pone el dominio en una imagen)
+    ("EMAIL", re.compile(r"(?<![\w.+@-])[\w+-][\w.+-]*[\w+-]@(?![\w-])")),
     ("CSV", re.compile(ETIQUETA_CODIGO + r"[\s:.,;()\-]{0,6}((?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9+/=_-]{7,})",
                        re.IGNORECASE)),
     # CEA de la Seguridad Social y similares: bloques separados por guiones (ABCDE-12345-…)
@@ -281,7 +283,7 @@ def valido(texto, tipo):
     if tipo == "NIF":
         return re.fullmatch(r"[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]", compacto) is not None
     if tipo == "EMAIL":
-        return "@" in t and "." in t.split("@")[-1]
+        return "@" in t and ("." in t.split("@")[-1] or (t.endswith("@") and len(t) >= 4))
     if tipo in ("PERSONA", "EMPRESA", "DOMICILIO", "DEPARTAMENTO"):
         if tipo == "PERSONA" and _TRATAMIENTO_OCR.fullmatch(t):
             return False

@@ -60,7 +60,7 @@ PROMPT_HECHOS = """Trabajas en un despacho laboralista español. Vas a leer una 
 Extrae los HECHOS que hacen falta para trabajar jurídicamente el caso. Cada hecho es una frase completa, autónoma y en tercera persona, en español.
 
 CONSERVA EXACTAMENTE, tal como aparecen:
-- las fechas (escríbelas en formato dd/mm/aaaa; si solo consta el mes, mm/aaaa) y los plazos;
+- las fechas (escríbelas en formato dd/mm/aaaa; si solo consta el mes, mm/aaaa) y los plazos; si es un periodo de días («15-17/10/2026», «del 1 al 6 de octubre»), en la fecha pon el primer día y en el hecho el periodo entero; si el documento da el día y el mes sin año («21/09»), pon el año que le corresponde según el resto del documento, nunca uno inventado;
 - los importes, porcentajes, bases reguladoras, grados de incapacidad y contingencias;
 - los diagnósticos (con su código si consta), patologías, síntomas, pruebas, tratamientos, evolución, secuelas y limitaciones funcionales;
 - la fecha en que se notificó o se accedió a cada resolución, si consta (de ella dependen los plazos);
@@ -115,7 +115,16 @@ PLANTILLAS = {
         "clave": ["Periodo reclamado", "Conceptos y cuantías debidas", "Salario pactado o de convenio", "Categoría profesional",
                   "Convenio aplicable", "Pagos realizados", "Reclamación previa o papeleta"]},
 }
-EQUIVALENCIAS = {"seguridad_social": "seguridad_social", "despido": "despido", "cantidad": "cantidad"}
+PLANTILLAS["conciliacion"] = {
+    "nombre": "Adaptación de jornada o conciliación",
+    "foco": "la solicitud de adaptación (art. 34.8 ET) o de reducción, su fecha y lo que se pide exactamente (días, horario, "
+            "lugar, porcentaje de trabajo a distancia); a quién se cuida, su grado de dependencia o discapacidad y por qué necesita "
+            "cuidado; la jornada y el régimen anteriores; la negociación (plazo de quince días) y cada propuesta con su fecha; la "
+            "respuesta de la empresa, su fecha y sus razones; el acuerdo, su duración y sus condiciones; el plazo de veinte días "
+            "hábiles para la demanda del art. 139 LRJS.",
+    "clave": ["Fecha de la solicitud", "Medida solicitada", "Persona a cargo y su necesidad de cuidado", "Régimen anterior",
+              "Respuesta de la empresa y su fecha", "Razones de la empresa", "Acuerdo alcanzado y su duración"]}
+EQUIVALENCIAS = {"seguridad_social": "seguridad_social", "despido": "despido", "cantidad": "cantidad", "conciliacion": "conciliacion"}
 
 
 def plantilla_de(proyecto, elegida=None):
@@ -231,7 +240,13 @@ def _clave_fecha(f):
     return (a, mes, d)
 
 
+RX_RANGO = re.compile(r"^\s*(\d{1,2})\s*(?:[-–]|al?|y)\s*\d{1,2}\s*([/.-]\d{1,2}[/.-]\d{2,4})")
+
+
 def _fecha_normal(f):
+    r = RX_RANGO.match(f or "")
+    if r:
+        f = r.group(1) + r.group(2)          # «15-17/10/2026»: el hecho empieza el 15 (antes salía 15/17/2010)
     mm = RX_MES.match(f or "")
     if mm and 1 <= int(mm.group(1)) <= 12:
         return "%02d/%s" % (int(mm.group(1)), mm.group(2))       # solo consta el mes: no se inventa el día
@@ -239,6 +254,8 @@ def _fecha_normal(f):
     if not m:
         return ""
     a, mes, d = _clave_fecha(f)
+    if not (1 <= mes <= 12 and 1 <= d <= 31):
+        return ""
     return "%02d/%02d/%04d" % (d, mes, a)
 
 
@@ -324,7 +341,21 @@ def limpiar(texto, mapa=()):
     texto = re.sub(r"[ \t]{2,}", " ", texto)
     texto = re.sub(r"\s+([,.;:])", r"\1", texto)
     texto = re.sub(r",([:.;])", r"\1", texto)
-    return texto.strip()
+    return pulir(texto.strip())
+
+
+def pulir(texto):
+    """Retoques de redacción tras quitar o generalizar datos: «de el» → «del», «a el» → «al», la misma
+    expresión repetida en una enumeración («de un familiar, de un familiar») y la mayúscula del principio."""
+    if not texto:
+        return texto
+    texto = re.sub(r"\b([Dd])e el\b", r"\1el", texto)
+    texto = re.sub(r"\b([Aa]) el\b", r"\1l", texto)
+    texto = re.sub(r"(?i)\b((?:de |a |con )?(?:un|una) (?:familiar|persona|centro de trabajo|empresa)),\s+\1\b", r"\1", texto)
+    texto = re.sub(r"(?i)\b((?:de |a )?(?:un|una) familiar)(?:\s*,\s*\1)+", r"\1", texto)
+    if texto[:1].islower():
+        texto = texto[0].upper() + texto[1:]
+    return texto
 
 
 VACIAS = set("a al ante bajo con de del desde el en entre es esta este ha han la las le lo los mas no o para por que se segun sin su sus un una y ya "
@@ -484,6 +515,11 @@ class Caso:
         self._comprobar()
         hechos = self._repasar_nominas(prov, docs, hechos)
         self._comprobar()
+        for h in hechos:
+            pags = docs[h["doc"] - 1]["paginas"]
+            h["fecha"] = corregir_anios(h["fecha"], pags, h["pagina"]) if RX_FECHA.fullmatch(h["fecha"] or "") else h["fecha"]
+            h["hecho"] = corregir_anios(h["hecho"], pags, h["pagina"])
+            h["tipo"] = tipo_corregido(h["tipo"], h["hecho"])
         # fuera los repetidos (el mismo hecho contado en dos documentos)
         unicos = []
         for h in hechos:
@@ -559,7 +595,7 @@ class Caso:
                 if x["categoria"] in GENERALIZAR and x.get("generalizado") and x["texto"] != x["generalizado"]:
                     resumen = aplicar_generalizacion(resumen, x["texto"], x["generalizado"])
                     for h in unicos:
-                        h["hecho"] = aplicar_generalizacion(h["hecho"], x["texto"], x["generalizado"])
+                        h["hecho"] = pulir(aplicar_generalizacion(h["hecho"], x["texto"], x["generalizado"]))
                     generalizado.append({"categoria": x.get("nombre_categoria", x["categoria"]), "texto": x["texto"],
                                          "generalizado": x["generalizado"]})
         except Exception:  # noqa  (si el análisis falla, el informe se guarda igual)
@@ -657,10 +693,55 @@ def fechas_del_documento(texto):
         meses.add((MESES_N[m.lower()], int(a)))
     for m, a in re.findall(r"(?i)\b(%s)\s*(?:de(?:l)?\s+|[/-]\s?)?(\d{4}|\d{2})\b" % _MES_ABREV, texto):
         meses.add((_mes(m), _anio(a)))
+    for d1, d2, m, a in re.findall(r"(?<!\d)(\d{1,2})\s?[-–]\s?(\d{1,2})\s?/\s?(\d{1,2})\s?/\s?(\d{4})(?!\d)", texto):
+        if 1 <= int(m) <= 12:
+            for d in range(int(d1), int(d2) + 1) if 0 < int(d2) - int(d1) < 31 else (int(d1),):
+                if 1 <= d <= 31:
+                    dias.add((d, int(m), int(a)))
     for m, a in re.findall(r"(?<![\d/.-])(\d{1,2})\s?[/.-]\s?(\d{4})(?!\d)", texto):
         if 1 <= int(m) <= 12:
             meses.add((int(m), int(a)))
     return dias, meses
+
+
+RX_DINERO = re.compile(r"(?i)€|\beuros?\b|salari|retribu|n[óo]mina|sueldo|devengad|l[íi]quido|\bpagas?\b|\bplus\b|complemento|"
+                       r"irpf|honorario|cuota|abon|\bpago|importe|compensaci[óo]n|cotizaci[óo]n|base reguladora|finiquito|indemnizaci")
+
+
+def tipo_corregido(tipo, hecho):
+    """El modelo pone «retribucion» a casi todo: si el hecho no habla de dinero, es un hecho de la relación laboral."""
+    if tipo == "retribucion" and not RX_DINERO.search(hecho or ""):
+        return "laboral"
+    return tipo
+
+
+def corregir_anios(texto, paginas, pagina):
+    """Una fecha «21/09» sin año en el original (una tabla de mensajes) a la que el modelo le ha puesto un año
+    que no está en el documento: si ese día y mes aparecen en el documento con un solo año, se pone ese; si no,
+    y la página citada lo escribe sin año, el año más frecuente del documento. Si no hay base, se deja (y saldrá
+    con «comprobar»)."""
+    if not paginas or not texto:
+        return texto
+    dias, _ = fechas_del_documento(" ".join(paginas))
+    if not dias:
+        return texto
+    frecuencia = {}
+    for _, _, a in dias:
+        frecuencia[a] = frecuencia.get(a, 0) + 1
+    mas = max(frecuencia, key=lambda a: frecuencia[a])
+    pag = paginas[pagina - 1] if 1 <= pagina <= len(paginas) else ""
+
+    def f(m):
+        d, mes, a = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if (d, mes, a) in dias:
+            return m.group(0)
+        anios = {x for (dd, mm, x) in dias if dd == d and mm == mes}
+        if len(anios) == 1:
+            return "%02d/%02d/%04d" % (d, mes, anios.pop())
+        if not anios and a not in frecuencia and re.search(r"(?<![\d/.-])0?%d\s?/\s?0?%d(?![\d]|\s?/\s?\d)" % (d, mes), pag):
+            return "%02d/%02d/%04d" % (d, mes, mas)
+        return m.group(0)
+    return re.sub(r"(?<!\d)(\d{2})/(\d{2})/(\d{4})(?!\d)", f, texto)
 
 
 def fechas_sin_respaldo(hecho, paginas):

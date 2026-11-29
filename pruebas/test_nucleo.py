@@ -807,3 +807,28 @@ def test_caso_sintetico_trio_de_nomina_por_aritmetica():
     r2 = s.hecho_de_nomina({"periodo": "08/2026", "total_devengado": "1.500,00", "liquido": "1.200,00"},
                            ["TOTAL DEVENGADO 1.500,00\nLIQUIDO 1.200,00\nagosto de 2026"], 1)
     assert not r2["cuadra"] and set(r2["comprobar_nomina"]) == {"1.500,00", "1.200,00"}
+
+
+def test_correo_sin_dominio():
+    import motor
+    hallados = [(x["tipo"], x["texto"]) for x in motor.detectar_regex("Contacto: ABCD.pepe.perez@ · 600 000 000 y luis@empresa.es")]
+    assert ("EMAIL", "ABCD.pepe.perez@") in hallados and ("EMAIL", "luis@empresa.es") in hallados
+    assert motor.valido("ABCD.pepe.perez@", "EMAIL") and not motor.valido("5@", "EMAIL")
+    assert not [x for x in motor.detectar_regex("Mencionó a @usuario y pidió 5@ unidades") if x["tipo"] == "EMAIL"]
+
+
+def test_caso_sintetico_rangos_anios_tipos_y_pulido():
+    import sintetico as s
+    assert s._fecha_normal("15-17/10/2026") == "15/10/2026" and s._fecha_normal("01-06/10/2026") == "01/10/2026"
+    assert s._fecha_normal("15/17/2010") == "" and s._fecha_normal("21/09/2026") == "21/09/2026"
+    pags = ["Cronología\n21/09/2026 Solicitud\n15-17/10/2026 Aporta documentos\n10/11/2026 vence", "Mensajes\n01 21/09 A → B hola\n09 15/10 B → A ok\n02 03/03 A → B"]
+    assert s.corregir_anios("21/09/2024", pags, 2) == "21/09/2026"
+    assert s.corregir_anios("Envía el borrador con vencimiento el 10/11/2024.", pags, 2) == "Envía el borrador con vencimiento el 10/11/2026."
+    assert s.corregir_anios("03/03/2024", pags, 2) == "03/03/2026"          # sin la fecha completa: el año del documento
+    assert s.corregir_anios("16/10/2026", pags, 1) == "16/10/2026"          # dentro del rango 15-17/10/2026
+    assert s.corregir_anios("05/05/2019", pags, 1) == "05/05/2019"          # sin base: se deja
+    assert s.tipo_corregido("retribucion", "La persona trabajadora firma el acuerdo.") == "laboral"
+    assert s.tipo_corregido("retribucion", "Se abonaron 428,00 € por transferencia.") == "retribucion"
+    assert s.pulir("un centro de trabajo envía el horario de el cuidador y documentos de un familiar, de un familiar y el NASS.") == \
+        "Un centro de trabajo envía el horario del cuidador y documentos de un familiar y el NASS."
+    assert "conciliacion" in s.PLANTILLAS and s.PLANTILLAS["conciliacion"]["clave"]

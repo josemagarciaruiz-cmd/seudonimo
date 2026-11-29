@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.10.1 · 29 de noviembre de 2026
+
+Ajustes tras probar todo con un expediente nuevo (un dossier de 10 páginas sobre una adaptación de jornada del art. 34.8 ET):
+
+- **Correos sin dominio.** Un correo escrito como «nombre.apellido@», sin nada detrás (el documento lo cortaba), no se reconocía como correo y quedaba a la vista. Ahora se tapa.
+- **Fechas de los periodos.** «15-17/10/2026» salía en el caso sintético como «15/17/2010»; ahora la fecha es la del primer día y el periodo queda en el hecho. Una fecha con un mes imposible ya no se escribe.
+- **Años que no están en el documento.** En una tabla de mensajes con fechas sin año («21/09»), el modelo les puso 2024 a todas; ahora se toma el año con el que esa fecha aparece en el resto del documento (en la prueba, 27 fechas corregidas). Así, además, los mensajes y la cronología del mismo día se reconocen como un solo hecho.
+- **Clasificación de los hechos.** Lo que no habla de dinero ya no se clasifica como «retribuciones», sino como relación laboral.
+- **Redacción.** «De el» → «del», «a el» → «al», la misma expresión repetida en una enumeración («de un familiar, de un familiar») y la mayúscula al principio de cada hecho.
+- **Nuevo tipo de asunto: adaptación de jornada o conciliación.** Busca la solicitud y lo que se pide, a quién se cuida y por qué, la negociación y cada propuesta, la respuesta de la empresa y sus razones, el acuerdo y el plazo de la demanda del art. 139 LRJS.
+
 ## 0.10.0 · 29 de noviembre de 2026
 
 Cuatro mejoras del caso sintético:
