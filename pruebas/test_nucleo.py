@@ -619,7 +619,7 @@ def test_caso_sintetico(tmp_path):
     assert not os.path.exists(os.path.splitext(r["docx"])[0] + ".json")   # la clave de archivos no va junto al Word
     assert sintetico.previos(99) and sintetico.cargar(99, r["id"])["texto"] == texto
     assert all(not h["comprobar"] for h in r["hechos"])
-    assert sintetico.cifras_sin_respaldo("Base de 1.705,81 € e importe de 1.523,40 €.", ["Base reguladora 1523,40 euros"], 1) == ["1.705,81"]
+    assert sintetico.cifras_sin_respaldo("Base de 1.111,81 € e importe de 1.523,40 €.", ["Base reguladora 1523,40 euros"], 1) == ["1.111,81"]
     assert sintetico.cifras_sin_respaldo("Importe de 8.188,43 €.", ["Total 8.188, 43"], 1) == []
     limpio = sintetico.limpiar("Doña Ana Gil, de Tías, con domicilio en Calle Mayor 3, Arrecife, 28 de noviembre de 2026. La trabajadora "
                                "nació el 01/02/1970.", [{"texto": "Ana Gil", "tipo": "PERSONA"}, {"texto": "01/02/1970", "tipo": "F_NACIMIENTO"}])
@@ -633,7 +633,7 @@ def test_caso_sintetico(tmp_path):
     assert sintetico._fecha_normal("05/2026") == "05/2026" and sintetico._clave_fecha("05/2026") < sintetico._clave_fecha("01/06/2026")
     assert sintetico._parecidos("La persona trabajadora cuenta con antigüedad en la empresa desde el 12/12/2000.",
                                 "La persona trabajadora tiene una fecha de antigüedad de 12/12/2000.")
-    assert not sintetico._parecidos("La base de cotización es de 2.675,95 €.", "La base de cotización es de 3.401,68 €.")
+    assert not sintetico._parecidos("La base de cotización es de 2.222,95 €.", "La base de cotización es de 3.333,68 €.")
     limpio = sintetico.limpiar("Categoría de auxiliar administrativa. La jefa de sala avisó a una encargada. Retención de 3.535,09 %; IRPF del 15,68%.")
     assert "administrativa" not in limpio and "El jefe de sala" in limpio and "un encargado" in limpio
     assert "3.535,09 €" in limpio and "15,68%" in limpio
@@ -683,11 +683,11 @@ def test_caso_sintetico_filas_cifras_cruzadas_y_discrepancias():
     import sintetico
     from pdfdoc import Rect
     filas = formatos.filas_por_posicion([(Rect(50, 100, 150, 110), "SALARIO BASE"), (Rect(50, 115, 150, 125), "PLUS TRANSPORTE"),
-                                         (Rect(300, 101, 350, 111), "1.099,98"), (Rect(300, 116, 350, 126), "156,11")])
-    assert filas.splitlines() == ["SALARIO BASE | 1.099,98", "PLUS TRANSPORTE | 156,11"]
+                                         (Rect(300, 101, 350, 111), "1.050,00"), (Rect(300, 116, 350, 126), "156,11")])
+    assert filas.splitlines() == ["SALARIO BASE | 1.050,00", "PLUS TRANSPORTE | 156,11"]
     pags = [filas]
-    assert sintetico.cifras_sin_respaldo("Salario base de 1.099,98 € y plus de transporte de 156,11 €.", pags, 1) == []
-    assert sintetico.cifras_sin_respaldo("Salario base de 156,11 € y plus de transporte de 1.099,98 €.", pags, 1) == ["156,11", "1.099,98"]
+    assert sintetico.cifras_sin_respaldo("Salario base de 1.050,00 € y plus de transporte de 156,11 €.", pags, 1) == []
+    assert sintetico.cifras_sin_respaldo("Salario base de 156,11 € y plus de transporte de 1.050,00 €.", pags, 1) == ["156,11", "1.050,00"]
     hechos = [{"hecho": "La persona trabajadora ostenta la categoría profesional de empleados administrativos en el régimen general.", "doc": 1, "pagina": 1},
               {"hecho": "La persona trabajadora ostenta la categoría de auxiliar administrativo.", "doc": 3, "pagina": 3},
               {"hecho": "La persona trabajadora tiene la categoría de auxiliar administrativo y antigüedad desde el 12/12/2000.", "doc": 4, "pagina": 4},
@@ -695,9 +695,9 @@ def test_caso_sintetico_filas_cifras_cruzadas_y_discrepancias():
     d = {x["dato"]: x for x in sintetico.discrepancias(hechos)}
     assert len(d["Categoría profesional"]["valores"]) == 2 and len(d["Fecha de antigüedad"]["valores"]) == 2
     assert "Base reguladora" not in d
-    pie = ["REMUNERACION TOTAL | BASE CONTINGENCIAS COMUNES | TOTAL DEVENGADO\n2.237,33 | 1.705,85 | 2.237,33\nLIQUIDO A PERCIBIR\n1.900,10"]
+    pie = ["REMUNERACION TOTAL | BASE CONTINGENCIAS COMUNES | TOTAL DEVENGADO\n2.237,33 | 1.234,56 | 2.237,33\nLIQUIDO A PERCIBIR\n1.900,10"]
     assert sintetico.cifras_sin_respaldo("Total devengado de 2.237,33 € y líquido a percibir de 1.900,10 €.", pie, 1) == []
-    assert sintetico.cifras_sin_respaldo("Líquido a percibir de 1.705,85 €.", pie, 1) == ["1.705,85"]
+    assert sintetico.cifras_sin_respaldo("Líquido a percibir de 1.234,56 €.", pie, 1) == ["1.234,56"]
 
 
 def test_caso_sintetico_fechas_y_generalizacion():
@@ -720,3 +720,90 @@ def test_caso_sintetico_fechas_y_generalizacion():
     assert sintetico.generalizacion_sintetica({"texto": "muy ansiosa, con tendencia al llanto", "categoria": "rasgo", "generalizado": "x"}) == "muy ansiosa, con tendencia al llanto"
     assert sintetico.generalizacion_sintetica({"texto": "situación familiar", "categoria": "familia", "generalizado": "situación personal"}) == "situación familiar"
     assert "rasgo" not in sintetico.GENERALIZAR
+
+
+def test_caso_sintetico_nominas_plantillas_y_correcciones(tmp_path):
+    import json as _json
+    import proveedores
+    import sintetico
+    pie = ("CONCEPTOS | UNIDADES | DEVENGOS | DEDUCCIONES\nSALARIO BASE | 30,00 | 1.050,00\n"
+           "REMUNERACION TOTAL | BASE CONTINGENCIAS COMUNES BASE HORAS EXTRAS ESTRUC. TOTAL DEVENGADO\n"
+           "2.715,00 | 2.715,00 | 2.640,00\nTOTAL A DEDUCIR\n560,00\nLIQUIDO A PERCIBIR\n2.080,00\n"
+           "Del 01 al 31 de agosto de 2026")
+    assert sintetico.es_nomina(pie) and not sintetico.es_nomina("Resolución del INSS por la que se deniega.")
+    ok = sintetico.hecho_de_nomina({"periodo": "08/2026", "total_devengado": "2.640,00", "total_a_deducir": "560,00",
+                                    "liquido": "560,00", "base_contingencias_comunes": "2.715,00"}, [pie], 1)
+    assert ok["cuadra"] and "líquido a percibir de 2.080,00 €" in ok["hecho"] and ok["fecha"] == "08/2026"
+    assert ok["hecho"].startswith("Nómina de agosto de 2026: total devengado de 2.640,00 €")
+    raro = sintetico.hecho_de_nomina({"periodo": "", "total_devengado": "2.640,00", "total_a_deducir": "",
+                                      "liquido": "9.999,99", "base_contingencias_comunes": "1,00"}, [pie], 1)
+    assert raro["fecha"] == "08/2026" and "9.999,99" not in raro["hecho"] and "1,00" not in raro["hecho"]
+    assert sintetico.rx_en_original("1.234,56").search("BASE | 1234, 56 |") and sintetico.rx_en_original("10/04/2026").search("10-04-26")
+
+    doc = tmp_path / "nomina.txt"
+    doc.write_text("Resolución del INSS de 09/04/2026 que deniega la incapacidad permanente.\n" + pie, encoding="utf-8")
+
+    class Falso:
+        def estructurado(self, modelo, mensajes, esquema, opciones=None):
+            props = esquema.get("properties", {})
+            if "hechos" in props:
+                assert "ES UN ASUNTO DE INCAPACIDAD" in mensajes[0]["content"]
+                return {"hechos": [{"fecha": "09/04/2026", "pagina": 1, "tipo": "resolucion", "hecho": "El INSS deniega la incapacidad permanente."},
+                                   {"fecha": "01/08/2026", "pagina": 1, "tipo": "retribucion", "hecho": "Nómina de agosto con un líquido de 560,00 €."}]}
+            if "periodo" in props:
+                return {"periodo": "08/2026", "total_devengado": "2.640,00", "total_a_deducir": "560,00", "liquido": "2.080,00",
+                        "base_contingencias_comunes": "2.715,00"}
+            if "resumen" in props:
+                assert "faltan" in props
+                return {"resumen": "Denegación de la incapacidad.", "cuestiones": ["Plazo."], "faltan": ["Base reguladora", "Inventado"]}
+            return {}
+    antes = proveedores.actual
+    proveedores.actual = lambda: Falso()
+    try:
+        c = sintetico.Caso({"id": 77, "nombre": "x", "plantilla": "seguridad_social"}, [{"id": 1, "ruta": str(doc), "rel": "nomina.txt"}], [], "falso")
+        e = c.ejecutar(str(tmp_path / "salida"))
+    finally:
+        proveedores.actual = antes
+    assert e["fase"] == "hecho", e
+    r = e["resultado"]
+    assert r["plantilla"] == "seguridad_social" and r["faltan"] == ["Base reguladora"]
+    textos = [h["hecho"] for h in r["hechos"]]
+    assert not any("560,00 €." in t and "líquido de 560,00" in t for t in textos)          # el líquido cruzado se ha sustituido
+    assert any(t.startswith("Nómina de agosto de 2026") and "2.080,00" in t for t in textos)
+    assert "DATOS QUE NO CONSTAN" in r["texto"] and "Asunto: Incapacidad o Seguridad Social" in r["texto"]
+    i = next(k for k, h in enumerate(r["hechos"]) if "deniega" in h["hecho"])
+    class Detector:
+        def estructurado(self, modelo, mensajes, esquema, opciones=None):
+            return {"datos": [{"texto": "Marta Lorenzo", "tipo": "PERSONA"}]} if "Marta Lorenzo" in mensajes[-1]["content"] else {"datos": []}
+    proveedores.actual = lambda: Detector()
+    try:
+        nuevo = sintetico.guardar_cambios(77, r["id"], {"hechos": [{"i": i, "hecho": "El INSS de Marta Lorenzo deniega la incapacidad permanente el 09/04/2026.", "fecha": "09/04/2026"}],
+                                                        "resumen": "Resumen corregido."}, [], "falso")
+    finally:
+        proveedores.actual = antes
+    assert not any("Marta" in h["hecho"] for h in nuevo["hechos"])
+    h = next(h for h in nuevo["hechos"] if "deniega" in h["hecho"])
+    assert h["revisado"] and h["editado"] and nuevo["resumen"] == "Resumen corregido."
+    assert os.path.getmtime(r["pdf"]) > 0 and _json.load(open(os.path.join(sintetico._carpeta_fichas(77), r["id"] + ".json")))["resumen"] == "Resumen corregido."
+    j = next(k for k, h in enumerate(nuevo["hechos"]) if "deniega" in h["hecho"])
+    otra = sintetico.guardar_cambios(77, r["id"], {"hechos": [{"i": j, "borrar": True}]})
+    assert not any("deniega" in h["hecho"] for h in otra["hechos"])
+
+
+def test_caso_sintetico_trio_de_nomina_por_aritmetica():
+    import sintetico as s
+    # bloque de bases: remuneración 2.300 + prorrata 600 = base 2.900 (también suma: es la trampa)
+    pie = ("APORTACION FORMACION PROFESIONAL | 0,10% 2.900,00 | 2,90\n· I.R.P.F. | 15,00% 2.400,00 | 360,00\n"
+           "2.400,00 | 500,00\nPRORRATA · 2.300,00 | 2.900,00\n600,00 | 2.900,00 | 500,00\n· | 1. 900,00\n2.900,00 | 7")
+    assert s.trio_de_nomina(pie) == (240000, 50000, 190000)
+    pagina = "TOTAL DEVENGADO\n" + pie + "\nDel 01 al 31 de agosto de 2026"
+    # el modelo cruza las cifras con las del bloque de bases: la aritmética las corrige
+    r = s.hecho_de_nomina({"periodo": "08/2026", "total_devengado": "2.900,00", "total_a_deducir": "600,00",
+                           "base_contingencias_comunes": "2.300,00"}, [pagina], 1)
+    assert r["cuadra"] and r["comprobar_nomina"] == []
+    assert "devengado de 2.400,00" in r["hecho"] and "líquido a percibir de 1.900,00" in r["hecho"]
+    assert "contingencias comunes de 2.900,00" in r["hecho"] and r["fecha"] == "08/2026"
+    # sin trío posible: no se adivina y todas las cifras van a comprobar
+    r2 = s.hecho_de_nomina({"periodo": "08/2026", "total_devengado": "1.500,00", "liquido": "1.200,00"},
+                           ["TOTAL DEVENGADO 1.500,00\nLIQUIDO 1.200,00\nagosto de 2026"], 1)
+    assert not r2["cuadra"] and set(r2["comprobar_nomina"]) == {"1.500,00", "1.200,00"}

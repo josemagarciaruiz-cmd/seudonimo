@@ -257,6 +257,21 @@
   </form>
 </dialog>
 
+<dialog id="dlg-sint-revisar" class="dialogo dialogo-sint-revisar">
+  <form method="dialog">
+    <div class="sint-rev-cab"><h2>Revisar el caso sintético</h2><span class="nota" id="sint-rev-cuenta"></span>
+      <label class="opcion"><input type="checkbox" id="sint-rev-solo"> <span>Solo lo que hay que comprobar</span></label>
+      <span class="hueco"></span>
+      <button type="button" class="boton boton-principal" id="sint-rev-guardar">Guardar cambios</button>
+      <button value="cerrar" class="boton">Cerrar</button></div>
+    <p class="nota">Corrige el texto o la fecha de un hecho, dalo por bueno o quítalo. Al guardar, el Word y el PDF se vuelven a generar. Lo que escribas también pasa por la limpieza de datos que identifiquen. La página del original solo se ve aquí.</p>
+    <div class="sint-rev-cuerpo">
+      <div class="sint-rev-lista" id="sint-rev-lista"></div>
+      <div class="sint-rev-original"><div class="sint-rev-titulo" id="sint-rev-titulo"></div><div id="sint-rev-pagina"></div></div>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlg-listas" class="dialogo dialogo-ancho dialogo-listas">
   <form method="dialog">
     <h2>Listas del despacho</h2>

@@ -1893,10 +1893,12 @@ function pintarSintetico() {
   }
   if (SINT.caso) {
     const c = SINT.caso;
-    const dudosos = c.hechos.filter((h) => (h.comprobar || []).length).length + ((c.resumen_comprobar || []).length ? 1 : 0);
+    const dudosos = c.hechos.filter((h) => (h.comprobar || []).length && !h.revisado).length + ((c.resumen_comprobar || []).length ? 1 : 0);
     el.innerHTML = `<div class="sint-listo"><b>Caso sintético listo</b> · ${c.hechos.length} hecho${c.hechos.length === 1 ? "" : "s"} de ${c.documentos.length} documento${c.documentos.length === 1 ? "" : "s"}.${dudosos ? ` <span class="sint-dudosos">${dudosos === 1 ? "Uno lleva" : dudosos + " llevan"} «comprobar»: alguna cifra no aparece tal cual en el original.</span>` : ""}</div>
+      ${(c.faltan || []).length ? `<p class="sint-dudosos">Para un asunto de ${esc((c.nombre_plantilla || "").toLowerCase())} no constan: ${c.faltan.map(esc).join("; ")}.</p>` : ""}
       <div class="sint-botones">
-        <button type="button" class="boton boton-principal" id="sint-copiar">Copiar para otra IA</button>
+        <button type="button" class="boton boton-principal" id="sint-revisar">Revisar y corregir</button>
+        <button type="button" class="boton" id="sint-copiar">Copiar para otra IA</button>
         <button type="button" class="boton" data-sint-abrir="${esc(c.docx)}">Abrir el Word</button>
         <button type="button" class="boton" data-sint-abrir="${esc(c.pdf)}">Abrir el PDF</button>
         <button type="button" class="boton-texto" data-sint-mostrar="${esc(c.pdf)}">${EN_MAC ? "Ver en el Finder" : "Ver en su carpeta"}</button>
@@ -1910,15 +1912,28 @@ function pintarSintetico() {
       <p class="nota">Antes de pegarlo en otra IA, léelo: si ves algo que identifique a alguien, bórralo en el Word o en el texto copiado.</p>
       <div class="sint-otra"><button type="button" class="boton-texto" id="sint-nuevo">Crear otro caso sintético</button></div>${listaPrevios}`;
     $("#sint-copiar").onclick = async () => { await copiarAlPortapapeles(c.texto); avisoFlotante("Caso sintético copiado. Pégalo en el chat de la IA."); };
+    $("#sint-revisar").onclick = () => abrirRevisionSintetico(c);
     $("#sint-nuevo").onclick = () => { SINT.caso = null; SINT.estado = { ...e, fase: "nada" }; pintarSintetico(); };
   } else {
     const error = e.fase === "error" ? `<p class="aviso-error">${esc(e.mensaje || "")} ${esc(e.error || "")}</p>` : e.fase === "cancelado" ? `<p class="nota">Se canceló el último intento.</p>` : "";
-    el.innerHTML = `${error}<p>Se usarán los <b>${adm.length} documento${adm.length === 1 ? "" : "s"}</b> originales de este expediente. No hace falta haberlos seudonimizado antes, aunque si ya lo están, lo tapado también se quita del caso.</p>
+    const docs = e.documentos || adm.map((a) => ({ id: a.id, nombre: a.rel || a.nombre }));
+    const plantillas = e.plantillas || [{ id: "general", nombre: "General" }];
+    el.innerHTML = `${error}
+      <label class="campo">Tipo de asunto <select id="sint-plantilla">${plantillas.map((p) => `<option value="${esc(p.id)}"${p.id === e.plantilla_defecto ? " selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></label>
+      <p class="nota">Según el asunto, el caso busca unos datos u otros (en una incapacidad, la profesión habitual y las limitaciones; en un despido, la causa, la fecha de efectos y el salario) y al final dice cuáles no constan.</p>
+      <h3>Documentos que entran${docs.length > 1 ? ` · <button type="button" class="boton-texto" id="sint-todos">todos</button> · <button type="button" class="boton-texto" id="sint-ninguno">ninguno</button>` : ""}</h3>
+      <div class="sint-docs">${docs.map((d) => `<label class="opcion"><input type="checkbox" data-sint-doc="${d.id}" checked> <span>${esc(d.nombre)}</span></label>`).join("")}</div>
+      <p class="nota">Quita lo que no haga falta para el caso (nóminas repetidas, documentos de otro asunto): tarda menos y sale más limpio. Se leen los originales; no hace falta haberlos seudonimizado, aunque si ya lo están, lo tapado también se quita del caso.</p>
       <div class="sint-botones"><button type="button" class="boton boton-principal" id="sint-crear">Crear el caso sintético</button></div>${listaPrevios}`;
+    const marcar = (v) => $$("[data-sint-doc]", el).forEach((c) => (c.checked = v));
+    if ($("#sint-todos")) { $("#sint-todos").onclick = () => marcar(true); $("#sint-ninguno").onclick = () => marcar(false); }
     $("#sint-crear").onclick = async () => {
+      const elegidos = $$("[data-sint-doc]", el).filter((c) => c.checked).map((c) => +c.dataset.sintDoc);
+      if (!elegidos.length) return alerta("Marca al menos un documento.", "Sin documentos");
       try {
         SINT.caso = null;
-        SINT.estado = await api("POST", `/api/proyectos/${E.proyecto.id}/sintetico`, {});
+        SINT.estado = await api("POST", `/api/proyectos/${E.proyecto.id}/sintetico`, {
+          archivos: elegidos.length === docs.length ? [] : elegidos, plantilla: $("#sint-plantilla").value });
         pintarSintetico();
         SINT.temporizador = setTimeout(refrescarSintetico, 1000);
       } catch (err) { alerta(err.message); }
@@ -1930,6 +1945,109 @@ function pintarSintetico() {
     try { SINT.caso = await api("GET", `/api/proyectos/${E.proyecto.id}/sintetico/${b.dataset.sintVer}`); pintarSintetico(); }
     catch (err) { alerta(err.message); }
   }));
+}
+
+// ------------------------------------------------------------------ revisión del caso sintético
+
+const REV = { caso: null, cambios: new Map(), resumen: null, actual: null, pagina: 1, paginas: 1 };
+const RX_CIFRA = /\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}|\d{2}\/\d{2}\/\d{4}/g;
+
+function abrirRevisionSintetico(caso) {
+  REV.caso = caso; REV.cambios = new Map(); REV.resumen = null; REV.actual = null;
+  const d = $("#dlg-sint-revisar");
+  $("#sint-rev-solo").checked = caso.hechos.some((h) => (h.comprobar || []).length && !h.revisado);
+  $("#sint-rev-solo").onchange = pintarRevisionSintetico;
+  $("#sint-rev-guardar").onclick = guardarRevisionSintetico;
+  $("#sint-rev-pagina").innerHTML = `<p class="nota">Pulsa «Ver en el original» en un hecho: aquí verás la página de la que sale, con sus cifras y fechas señaladas en amarillo.</p>`;
+  $("#sint-rev-titulo").textContent = "";
+  d.onclose = () => { if (REV.cambios.size || REV.resumen !== null) avisoFlotante("Los cambios sin guardar se han descartado."); };
+  pintarRevisionSintetico();
+  if (!d.open) d.showModal();
+}
+
+function cambio(i) {
+  if (!REV.cambios.has(i)) REV.cambios.set(i, { i });
+  return REV.cambios.get(i);
+}
+
+function pintarRevisionSintetico() {
+  const c = REV.caso, solo = $("#sint-rev-solo").checked;
+  const dudosos = c.hechos.filter((h) => (h.comprobar || []).length && !h.revisado).length;
+  $("#sint-rev-cuenta").textContent = dudosos ? `${dudosos} por comprobar` : "Nada pendiente de comprobar";
+  const lista = $("#sint-rev-lista");
+  const filas = c.hechos.map((h, i) => {
+    const ch = REV.cambios.get(i) || {};
+    const pendiente = (h.comprobar || []).length && !h.revisado && !ch.revisado;
+    if (solo && !pendiente) return "";
+    return `<div class="sint-hecho${pendiente ? " dudoso" : ""}${ch.borrar ? " borrado" : ""}${(h.revisado || ch.revisado) ? " revisado" : ""}${REV.actual === i ? " actual" : ""}" data-i="${i}">
+      <div class="sint-hecho-cab"><input class="sint-fecha" value="${esc(ch.fecha !== undefined ? ch.fecha : h.fecha)}" placeholder="sin fecha" aria-label="Fecha">
+        <span class="sint-fuente">Doc. ${h.doc} · pág. ${h.pagina}</span>
+        ${pendiente ? `<span class="sint-aviso">Comprobar ${esc(h.comprobar.join(", "))}</span>` : (h.revisado || ch.revisado) ? `<span class="sint-ok">Revisado</span>` : ""}</div>
+      <textarea class="sint-texto" rows="2" aria-label="Hecho">${esc(ch.hecho !== undefined ? ch.hecho : h.hecho)}</textarea>
+      <div class="sint-hecho-botones"><button type="button" class="boton boton-chico" data-ver>Ver en el original</button>
+        ${pendiente ? `<button type="button" class="boton-texto" data-bueno>Está bien</button>` : ""}
+        <button type="button" class="boton-texto peligro" data-quitar>${ch.borrar ? "Volver a poner" : "Quitar"}</button></div>
+    </div>`;
+  }).join("");
+  lista.innerHTML = `<details class="sint-rev-resumen"${REV.resumen !== null ? " open" : ""}><summary>Resumen del caso</summary>
+      <textarea id="sint-rev-res" rows="7">${esc(REV.resumen !== null ? REV.resumen : c.resumen || "")}</textarea></details>`
+    + (filas || `<p class="nota">No queda nada por comprobar. Quita la marca de arriba para ver todos los hechos.</p>`);
+  $("#sint-rev-res").oninput = (ev) => (REV.resumen = ev.target.value);
+  $$(".sint-hecho", lista).forEach((n) => {
+    const i = +n.dataset.i;
+    $(".sint-texto", n).oninput = (ev) => { cambio(i).hecho = ev.target.value; };
+    $(".sint-fecha", n).oninput = (ev) => { cambio(i).fecha = ev.target.value; };
+    $("[data-ver]", n).onclick = () => { REV.actual = i; $$(".sint-hecho.actual", lista).forEach((x) => x.classList.remove("actual")); n.classList.add("actual"); verOriginal(c.hechos[i], c.hechos[i].pagina); };
+    const bueno = $("[data-bueno]", n);
+    if (bueno) bueno.onclick = () => { cambio(i).revisado = true; pintarRevisionSintetico(); };
+    $("[data-quitar]", n).onclick = () => { const ch = cambio(i); ch.borrar = !ch.borrar; pintarRevisionSintetico(); };
+  });
+  $("#sint-rev-guardar").disabled = false;
+}
+
+async function verOriginal(h, pagina) {
+  const c = REV.caso, cont = $("#sint-rev-pagina");
+  REV.pagina = pagina;
+  const marcar = [...new Set([...(h.hecho.match(RX_CIFRA) || []), ...(/^\d{2}\/\d{2}\/\d{4}$/.test(h.fecha || "") ? [h.fecha] : []), ...(h.comprobar || [])])];
+  const doc = c.documentos.find((d) => d.n === h.doc) || {};
+  $("#sint-rev-titulo").innerHTML = `<b>Doc. ${h.doc}</b> · ${esc(doc.nombre || "")} · pág. ${pagina} de ${doc.paginas || "?"}
+    <span class="hueco"></span><button type="button" class="boton-texto" id="sint-rev-ant"${pagina <= 1 ? " disabled" : ""}>◀ Anterior</button>
+    <button type="button" class="boton-texto" id="sint-rev-sig"${pagina >= (doc.paginas || 1) ? " disabled" : ""}>Siguiente ▶</button>`;
+  $("#sint-rev-ant").onclick = () => verOriginal(h, pagina - 1);
+  $("#sint-rev-sig").onclick = () => verOriginal(h, pagina + 1);
+  cont.innerHTML = `<p class="nota">Cargando la página…</p>`;
+  const url = `${E.conexion.base}/api/proyectos/${E.proyecto.id}/sintetico/${c.id}/original?doc=${h.doc}&pag=${pagina}&marcar=${encodeURIComponent(marcar.join("|"))}`;
+  try {
+    const r = await fetch(url, { headers: { "X-Seudonimo-Token": E.conexion.token } });
+    if (!r.ok) { let m = "No he podido abrir el original."; try { m = (await r.json()).error || m; } catch (e) { /* */ } cont.innerHTML = `<p class="aviso-error">${esc(m)}</p>`; return; }
+    if ((r.headers.get("Content-Type") || "").startsWith("image/")) {
+      const n = +(r.headers.get("X-Marcas") || 0);
+      cont.innerHTML = `<p class="nota">${marcar.length ? (n ? "Señalado en amarillo: " + marcar.map(esc).join(", ") + "." : "No encuentro " + marcar.map(esc).join(", ") + " en esta página: búscalo tú o mira la página de al lado.") : ""}</p><img alt="Página ${pagina} del original">`;
+      $("img", cont).src = URL.createObjectURL(await r.blob());
+    } else {
+      const d = await r.json();
+      let t = esc(d.texto || "");
+      marcar.forEach((m) => { t = t.split(esc(m)).join(`<mark>${esc(m)}</mark>`); });
+      cont.innerHTML = `<pre class="sint-rev-texto">${t}</pre>`;
+    }
+  } catch (e) { cont.innerHTML = `<p class="aviso-error">${esc(e.message)}</p>`; }
+}
+
+async function guardarRevisionSintetico() {
+  const cambios = [...REV.cambios.values()].filter((ch) => Object.keys(ch).length > 1);
+  if (!cambios.length && REV.resumen === null) return avisoFlotante("No hay cambios que guardar.");
+  const b = $("#sint-rev-guardar"); b.disabled = true; b.textContent = "Guardando…";
+  try {
+    const cuerpo = { hechos: cambios };
+    if (REV.resumen !== null) cuerpo.resumen = REV.resumen;
+    const caso = await api("PATCH", `/api/proyectos/${E.proyecto.id}/sintetico/${REV.caso.id}`, cuerpo);
+    REV.caso = caso; REV.cambios = new Map(); REV.resumen = null;
+    SINT.caso = caso;
+    pintarRevisionSintetico();
+    if ($("#dlg-sintetico").open) pintarSintetico();
+    avisoFlotante("Guardado. El Word y el PDF ya llevan las correcciones.");
+  } catch (e) { alerta(e.message); }
+  b.textContent = "Guardar cambios"; b.disabled = false;
 }
 
 async function copiarParaIA() {

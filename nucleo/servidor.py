@@ -90,6 +90,7 @@ def _cabeceras(r):
         r.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Seudonimo-Token"
         r.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         r.headers["Access-Control-Max-Age"] = "600"
+        r.headers["Access-Control-Expose-Headers"] = "X-Marcas, X-Paginas"
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Cache-Control"] = "no-store"
     return r
@@ -920,6 +921,9 @@ def _estado_sintetico(pid, p=None):
     if e.get("resultado"):
         e["resultado"] = dict(e["resultado"])
     e["previos"] = sintetico.previos(pid)[:10]
+    e["plantillas"] = [{"id": k, "nombre": v["nombre"]} for k, v in sintetico.PLANTILLAS.items()]
+    e["plantilla_defecto"] = sintetico.plantilla_de(p)
+    e["documentos"] = [{"id": a["id"], "nombre": a.get("rel") or a.get("nombre")} for a in _originales_sinteticos(pid)]
     return e
 
 
@@ -942,7 +946,7 @@ def crear_sintetico(pid):
     except Exception:  # noqa  (sin datos tapados todavía: el caso se limpia con las reglas y el modelo)
         mapa = []
     modelo = p.get("modelo") or ALM.ajuste("modelo_defecto", motor.MODELO)
-    sintetico.lanzar(p, archivos, mapa, trabajos.modo_guardar(p), modelo)
+    sintetico.lanzar(p, archivos, mapa, trabajos.modo_guardar(p), modelo, _json().get("plantilla"))
     return jsonify(_estado_sintetico(pid, p))
 
 
@@ -955,6 +959,80 @@ def ver_sintetico(pid):
 def cancelar_sintetico(pid):
     sintetico.cancelar(pid)
     return jsonify(ok=True)
+
+
+@app.patch("/api/proyectos/<int:pid>/sintetico/<ident>")
+def corregir_caso_sintetico(pid, ident):
+    """Guarda lo corregido en la revisión y vuelve a generar el Word y el PDF."""
+    _proyecto(pid)
+    try:
+        p = _proyecto(pid)
+        try:
+            r = _registro(p)
+            r.conservar = set()
+            mapa = r.mapa()
+        except Exception:  # noqa
+            mapa = []
+        modelo = p.get("modelo") or ALM.ajuste("modelo_defecto", motor.MODELO)
+        return jsonify(sintetico.guardar_cambios(pid, ident, _json(), mapa, modelo))
+    except (OSError, ValueError, KeyError) as e:
+        return jsonify(error="No he podido guardar los cambios: %s" % str(e)[:200]), 400
+
+
+@app.get("/api/proyectos/<int:pid>/sintetico/<ident>/original")
+def original_caso_sintetico(pid, ident):
+    """La página del documento ORIGINAL de la que sale un hecho, con sus cifras y fechas señaladas, para
+    comprobarlo en la revisión. Solo se ve en la aplicación; en PDF, como imagen; en el resto, como texto."""
+    _proyecto(pid)
+    try:
+        caso = sintetico.cargar(pid, ident)
+        n, pag = int(request.args.get("doc", 0)), int(request.args.get("pag", 0))
+        d = next(x for x in caso["documentos"] if x["n"] == n)
+    except (OSError, ValueError, KeyError, StopIteration):
+        abort(404)
+    a = next((x for x in ALM.archivos(pid) if x["id"] == d.get("id")), None)
+    if not a or not os.path.isfile(a.get("ruta") or ""):
+        return jsonify(error="El documento original ya no está en su carpeta."), 404
+    marcar = [x for x in request.args.get("marcar", "").split("|") if x.strip()][:12]
+    ext = os.path.splitext(a["ruta"])[1].lower()
+    if ext != ".pdf":
+        try:
+            paginas = sintetico._paginas(a)
+            texto = paginas[pag - 1] if 1 <= pag <= len(paginas) else ""
+        except Exception as e:  # noqa
+            return jsonify(error="No he podido leer el original: %s" % str(e)[:200]), 400
+        return jsonify(texto=texto, marcar=marcar, nombre=a.get("rel") or a.get("nombre"), paginas=len(paginas))
+    try:
+        with pdfdoc.abrir(a["ruta"]) as doc:
+            if not 1 <= pag <= len(doc):
+                abort(404)
+            page = doc[pag - 1]
+            dpi = 110
+            img = page.renderizar(dpi).convert("RGB")
+            cajas = []
+            if marcar:
+                if formatos.necesita_ocr(page, False):
+                    lineas = ocr.leer_pagina(page, (a["ruta"], page.number))
+                else:
+                    lineas = sintetico.lineas_de_palabras(page.palabras())
+                for dato in marcar:
+                    rx = sintetico.rx_en_original(dato)
+                    for l in lineas:
+                        for m in rx.finditer(l["texto"]):
+                            cajas.append(ocr.rect_fragmento(l, m.start(), m.end()))
+    except pdfdoc.ErrorPDF:
+        abort(404)
+    if cajas:
+        from PIL import ImageDraw
+        esc = dpi / 72.0
+        capa = ImageDraw.Draw(img, "RGBA")
+        for r in cajas:
+            caja = [r.x0 * esc - 3, r.y0 * esc - 3, r.x1 * esc + 3, r.y1 * esc + 3]
+            capa.rectangle(caja, fill=(255, 214, 0, 70), outline=(214, 120, 0, 255), width=3)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return Response(buf.getvalue(), mimetype="image/png", headers={"Cache-Control": "no-store", "X-Marcas": str(len(cajas)),
+                                                                   "X-Paginas": str(d["paginas"])})
 
 
 @app.get("/api/proyectos/<int:pid>/sintetico/<ident>")

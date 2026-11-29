@@ -88,6 +88,43 @@ LA FECHA DE CADA HECHO es la del día en que ocurrió (una baja, una resolución
 
 En «pagina» pon el número N de la marca [[Página N]] donde está el hecho. Si un hecho no tiene fecha, deja «fecha» vacía. Como mucho 30 hechos, cada uno una sola vez (si el mismo dato se repite en varias páginas, escríbelo una vez) y en una o dos frases. No inventes nada que no esté en el texto, no repitas el texto legal genérico de los impresos (pies de recurso, protección de datos) y no saques hechos de portadas o membretes. Si no hay hechos relevantes, devuelve una lista vacía."""
 
+# Tipos de asunto: qué conviene buscar en los documentos y qué datos deberían constar al final.
+PLANTILLAS = {
+    "general": {"nombre": "General", "foco": "", "clave": []},
+    "seguridad_social": {
+        "nombre": "Incapacidad o Seguridad Social",
+        "foco": "la profesión habitual y sus funciones y requerimientos físicos o psíquicos; el inicio y las prórrogas de la incapacidad "
+                "temporal y su contingencia; cada informe médico con su fecha, diagnóstico, exploración, pruebas, tratamiento, evolución y "
+                "limitaciones; el dictamen del equipo de valoración; la resolución, su sentido, el grado y la fecha de notificación; la base "
+                "reguladora y el porcentaje; la edad.",
+        "clave": ["Profesión habitual y sus funciones", "Fecha de inicio de la incapacidad temporal", "Contingencia",
+                  "Diagnósticos y limitaciones funcionales", "Dictamen del equipo de valoración", "Resolución, sentido y fecha",
+                  "Fecha de notificación de la resolución", "Base reguladora", "Grado solicitado o reconocido", "Edad"]},
+    "despido": {
+        "nombre": "Despido o sanción",
+        "foco": "la fecha de la comunicación y la de efectos; la causa alegada y los hechos que la sostienen; la antigüedad; el salario y su "
+                "composición; la categoría, las funciones y la jornada; el tipo de contrato; la indemnización ofrecida o puesta a disposición; "
+                "la conciliación, la papeleta o la demanda y sus fechas; situaciones de protección (embarazo, permisos, reducción de jornada, "
+                "baja, representación) solo si constan.",
+        "clave": ["Fecha de la comunicación", "Fecha de efectos", "Causa alegada", "Antigüedad", "Salario y su composición",
+                  "Categoría y funciones", "Jornada y tipo de contrato", "Indemnización ofrecida", "Convenio aplicable"]},
+    "cantidad": {
+        "nombre": "Reclamación de cantidad",
+        "foco": "el periodo reclamado; cada concepto debido con su importe y su origen (convenio, contrato, nómina); el salario pactado o de "
+                "convenio; la categoría; los pagos hechos; las reclamaciones previas, la papeleta y sus fechas.",
+        "clave": ["Periodo reclamado", "Conceptos y cuantías debidas", "Salario pactado o de convenio", "Categoría profesional",
+                  "Convenio aplicable", "Pagos realizados", "Reclamación previa o papeleta"]},
+}
+EQUIVALENCIAS = {"seguridad_social": "seguridad_social", "despido": "despido", "cantidad": "cantidad"}
+
+
+def plantilla_de(proyecto, elegida=None):
+    """La del diálogo si se ha elegido; si no, la que corresponde al tipo de asunto del expediente."""
+    if elegida in PLANTILLAS:
+        return elegida
+    return EQUIVALENCIAS.get((proyecto or {}).get("plantilla") or "", "general")
+
+
 ESQUEMA_RESUMEN = {
     "type": "object",
     "properties": {"resumen": {"type": "string"}, "cuestiones": {"type": "array", "items": {"type": "string"}}},
@@ -308,8 +345,9 @@ def _parecidos(a, b, umbral=0.6):
 # ------------------------------------------------------------------ el caso
 
 class Caso:
-    def __init__(self, proyecto, archivos, mapa, modelo=None):
+    def __init__(self, proyecto, archivos, mapa, modelo=None, plantilla=None):
         self.proyecto, self.archivos, self.mapa = proyecto, archivos, list(mapa or [])
+        self.plantilla = plantilla_de(proyecto, plantilla)
         self.modelo = modelo or motor.MODELO
         self.estado = {"fase": "trabajando", "progreso": 0.0, "mensaje": "Empezando…", "error": None, "resultado": None}
         self._cancelar = False
@@ -334,7 +372,7 @@ class Caso:
         """Hechos de un trozo. Si la respuesta llega vacía o cortada (el tope de salida la deja sin
         cerrar), se parte el trozo en dos por un salto de página o de línea y se pide cada mitad."""
         self._comprobar()
-        mensajes = [{"role": "system", "content": PROMPT_HECHOS}, {"role": "user", "content": 'TEXTO:\n"""\n' + texto + '\n"""'}]
+        mensajes = [{"role": "system", "content": self._prompt_hechos()}, {"role": "user", "content": 'TEXTO:\n"""\n' + texto + '\n"""'}]
         try:
             r = prov.estructurado(self.modelo, mensajes, ESQUEMA_HECHOS, opciones={"num_predict": SALIDA_HECHOS})
         except Exception:  # noqa
@@ -385,6 +423,36 @@ class Caso:
         self.estado.pop("permiso", None)
         self._paso(self.estado["progreso"], "Leyendo el documento %d de %d…" % (i, len(self.archivos)))
 
+    def _repasar_nominas(self, prov, docs, hechos):
+        """Segunda lectura de cada página de nómina: solo el periodo y las cuatro cifras del pie. Si cuadran
+        (devengado − deducciones = líquido) y están en la página, sustituyen a lo que el modelo sacó de esa
+        página en la primera lectura, que suele cruzar el líquido con el total a deducir."""
+        nominas = [(d, n) for d in docs for n, pg in enumerate(d["paginas"], 1) if es_nomina(pg)]
+        for k, (d, n) in enumerate(nominas, 1):
+            self._comprobar()
+            self._paso(0.85, "Repasando las cifras de las nóminas: %d de %d…" % (k, len(nominas)))
+            nueva = self._leer_nomina(prov, d["paginas"], n)
+            if not nueva:
+                continue
+            hechos = [h for h in hechos if not (h["doc"] == d["n"] and h["pagina"] == n and RX_NOMINA_HECHO.search(h["hecho"]))]
+            hechos.append(dict(nueva, doc=d["n"], pagina=n))
+        return hechos
+
+    def _leer_nomina(self, prov, paginas, n):
+        texto = pie_de_nomina(paginas[n - 1])
+        mensajes = [{"role": "system", "content": PROMPT_NOMINA}, {"role": "user", "content": 'NÓMINA:\n"""\n' + texto + '\n"""'}]
+        try:
+            r = prov.estructurado(self.modelo, mensajes, ESQUEMA_NOMINA, opciones={"num_predict": 300})
+        except Exception:  # noqa
+            return None
+        return hecho_de_nomina(r if isinstance(r, dict) else {}, paginas, n)
+
+    def _prompt_hechos(self):
+        pl = PLANTILLAS.get(getattr(self, "plantilla", "general"), PLANTILLAS["general"])
+        if not pl["foco"]:
+            return PROMPT_HECHOS
+        return PROMPT_HECHOS + "\n\nES UN ASUNTO DE %s. Busca especialmente: %s" % (pl["nombre"].upper(), pl["foco"])
+
     def _comprobar(self):
         if self._cancelar:
             raise Cancelado()
@@ -414,6 +482,8 @@ class Caso:
                 hechos.append({"fecha": _fecha_normal(str(h.get("fecha", ""))), "tipo": h.get("tipo") if h.get("tipo") in TIPOS else "otro",
                                "hecho": txt, "doc": d["n"], "pagina": pag})
         self._comprobar()
+        hechos = self._repasar_nominas(prov, docs, hechos)
+        self._comprobar()
         # fuera los repetidos (el mismo hecho contado en dos documentos)
         unicos = []
         for h in hechos:
@@ -424,6 +494,9 @@ class Caso:
         unicos.sort(key=lambda h: (_clave_fecha(h["fecha"]), h["doc"], h["pagina"]))
         for h in unicos:
             pags = docs[h["doc"] - 1]["paginas"]
+            if h.get("nomina"):
+                h["comprobar"] = list(h.get("comprobar_nomina") or []) + fechas_sin_respaldo(h["hecho"] + " " + h["fecha"], pags)
+                continue
             h["comprobar"] = cifras_sin_respaldo(h["hecho"], pags, h["pagina"]) + \
                 fechas_sin_respaldo(h["hecho"] + (" " + h["fecha"] if h["fecha"] and h["fecha"] not in h["hecho"] else ""), pags)
         if not unicos:
@@ -438,13 +511,23 @@ class Caso:
             lineas.append(l)
             total += len(l) + 1
         lista = "\n".join(lineas)
-        resumen, cuestiones = "", []
+        resumen, cuestiones, faltan = "", [], []
         try:
-            r = prov.estructurado(self.modelo, [{"role": "system", "content": PROMPT_RESUMEN},
+            pl = PLANTILLAS[self.plantilla]
+            esquema, prompt = ESQUEMA_RESUMEN, PROMPT_RESUMEN
+            if pl["clave"]:
+                esquema = json.loads(json.dumps(ESQUEMA_RESUMEN))
+                esquema["properties"]["faltan"] = {"type": "array", "items": {"type": "string", "enum": pl["clave"]}}
+                esquema["required"] = esquema["required"] + ["faltan"]
+                prompt = PROMPT_RESUMEN + ("\nEs un asunto de %s. Enfoca el resumen y las cuestiones en lo que importa para ese asunto. "
+                                           "En «faltan» pon los datos de esta lista que NO aparecen en los HECHOS (si constan, no los pongas): %s."
+                                           % (pl["nombre"].lower(), "; ".join(pl["clave"])))
+            r = prov.estructurado(self.modelo, [{"role": "system", "content": prompt},
                                                 {"role": "user", "content": "HECHOS:\n" + lista}],
-                                  ESQUEMA_RESUMEN, opciones={"num_ctx": 16384, "num_predict": SALIDA_RESUMEN})
+                                  esquema, opciones={"num_ctx": 16384, "num_predict": SALIDA_RESUMEN})
             resumen = limpiar(str(r.get("resumen", "")), self.mapa)
             cuestiones = [limpiar(str(c), self.mapa) for c in (r.get("cuestiones") or []) if str(c).strip()][:8]
+            faltan = [x for x in (r.get("faltan") or []) if x in pl["clave"]]
         except Exception:  # noqa  (sin resumen, el informe sigue sirviendo)
             pass
 
@@ -486,6 +569,7 @@ class Caso:
         resumen_comprobar = sorted({x for x in RX_IMPORTE.findall(resumen) if _norm_cifra(x) not in en_hechos})
         caso = {
             "resumen_comprobar": resumen_comprobar, "generalizado": generalizado, "discrepancias": discrepancias(unicos),
+            "plantilla": self.plantilla, "nombre_plantilla": PLANTILLAS[self.plantilla]["nombre"], "faltan": faltan,
             "fecha": time.strftime("%d/%m/%Y %H:%M"), "version": VERSION, "modelo": self.modelo,
             "documentos": [{"n": d["n"], "tipo": _tipo_doc(d["ext"]), "paginas": len(d["paginas"]), "nombre": d["nombre"], "id": d["id"]} for d in docs],
             "resumen": resumen, "cuestiones": cuestiones, "hechos": unicos,
@@ -615,6 +699,163 @@ CONCEPTOS = [
 RX_CONCEPTOS = [(re.compile(r"(?i)\b(?:%s)\b[^.;:]{0,45}?(%s)" % (a, RX_IMPORTE.pattern)), re.compile(b, re.I)) for a, b in CONCEPTOS]
 
 
+RX_NOMINA_HECHO = re.compile(r"(?i)l[íi]quido|devengad|base\s+de\s+cotizaci|retribuci[óo]n\s+total|remuneraci[óo]n\s+total|total\s+a\s+deducir|n[óo]mina")
+ESQUEMA_NOMINA = {"type": "object", "properties": {k: {"type": "string"} for k in (
+    "periodo", "total_devengado", "total_a_deducir", "liquido", "base_contingencias_comunes")},
+    "required": ["periodo", "total_devengado", "total_a_deducir", "liquido", "base_contingencias_comunes"]}
+PROMPT_NOMINA = """Es el pie de una nómina española escaneada, reconstruido por filas (« | » separa columnas; los rótulos de una tabla suelen ir en una fila y sus cifras en la de debajo, en el mismo orden).
+Copia EXACTAMENTE, como aparecen, estas cifras: el TOTAL DEVENGADO, el TOTAL A DEDUCIR, el LÍQUIDO A PERCIBIR y la BASE de cotización por CONTINGENCIAS COMUNES; y el periodo de la nómina como mm/aaaa.
+Comprueba que el total devengado menos el total a deducir da el líquido. Si no ves clara una cifra, déjala vacía: no la deduzcas ni la calcules."""
+
+
+def es_nomina(texto):
+    t = texto or ""
+    return bool(re.search(r"(?i)DEVENG", t) and re.search(r"(?i)L[IÍ1]QU|PERCIBIR|A\s+DEDUCIR", t) and re.search(r"(?i)COTIZ|CONTINGENC|BASE", t))
+
+
+def pie_de_nomina(texto):
+    """De la nómina, desde la primera fila de totales o de bases (y la tabla de conceptos si la página es corta)."""
+    filas = (texto or "").splitlines()
+    for i, l in enumerate(filas):
+        if re.search(r"(?i)REMUNERACI|BASES?\s+DE\s+COTIZ|TOTAL\s+DEVENG|DEVENGADO", l):
+            inicio = max(0, i - 3)
+            pie = "\n".join(filas[inicio:])
+            return pie if len(pie) > 200 else "\n".join(filas[max(0, i - 12):])
+    return "\n".join(filas)[-2500:]
+
+
+def _centimos(x):
+    x = (x or "").strip()
+    m = RX_CIFRA_OCR.search(x) or re.search(r"\d+[.,]\d{2}", x)
+    if not m:
+        return None
+    d = _norm_cifra(m.group(0))
+    return int(d) if d.isdigit() and len(d) >= 3 else None
+
+
+def _euros(c):
+    e, ct = divmod(c, 100)
+    return "{:,}".format(e).replace(",", ".") + ",%02d" % ct
+
+
+def hecho_de_nomina(r, paginas, n):
+    """El hecho de una nómina a partir de la segunda lectura, solo con cifras que están en la página.
+    Si devengado − deducciones = líquido, sale sin aviso; si no cuadra, todas sus cifras llevan «comprobar»."""
+    pagina = paginas[n - 1]
+    en_pagina = {_norm_cifra(x) for x in RX_CIFRA_OCR.findall(pagina)}
+    v = {}
+    for k in ("total_devengado", "total_a_deducir", "liquido", "base_contingencias_comunes"):
+        c = _centimos(str(r.get(k, "")))
+        v[k] = c if c is not None and str(c) in en_pagina else None
+    dev, ded, liq, base = v["total_devengado"], v["total_a_deducir"], v["liquido"], v["base_contingencias_comunes"]
+    pie = _unir_cifras_partidas(pie_de_nomina(pagina))
+    base_fp, irpf = bases_del_pie(pie)
+    if base_fp is not None and _norm_cifra(_euros(base_fp)) in en_pagina and pie.count(_euros(base_fp)) >= 2:
+        base = base_fp                      # la base de formación profesional, impresa también en su columna de bases
+    trio = trio_de_nomina(pie, (dev, ded, liq))
+    if trio:
+        dev, ded, liq = trio
+        cuadra = True
+    else:
+        if dev is not None and ded is not None and (liq is None or dev - ded != liq) and str(dev - ded) in en_pagina:
+            liq = dev - ded                 # el líquido impreso es por definición devengado − deducciones
+        if dev is None and liq is None:
+            return None
+        cuadra = dev is not None and ded is not None and liq is not None and dev - ded == liq
+        if not cuadra and liq is not None and dev is not None and ded is None and str(dev - liq) in en_pagina:
+            ded, cuadra = dev - liq, True
+        if cuadra and base_fp is not None and dev == base_fp and irpf != dev:
+            cuadra = False                  # base − prorrata = remuneración: la suma de las bases, no la de la nómina
+    periodo = ""
+    m = re.match(r"^\s*(\d{1,2})[/.-](\d{4})\s*$", str(r.get("periodo", "")))
+    if m and 1 <= int(m.group(1)) <= 12:
+        periodo = "%02d/%s" % (int(m.group(1)), m.group(2))
+    dias, meses = fechas_del_documento(pagina)
+    if periodo and (int(periodo[:2]), int(periodo[3:])) not in meses:
+        periodo = ""
+    if not periodo:
+        cands = re.findall(r"(?i)\b\d{1,2}\s+(?:al|a)\s+\d{1,2}\s+de\s+(%s)\s+(?:de(?:l)?\s+)?(\d{4})" % _MES, pagina)
+        if cands:
+            periodo = "%02d/%s" % (MESES_N[cands[0][0].lower()], cands[0][1])
+    partes = []
+    if dev is not None:
+        partes.append("total devengado de %s €" % _euros(dev))
+    if ded is not None:
+        partes.append("total a deducir de %s €" % _euros(ded))
+    if liq is not None:
+        partes.append("líquido a percibir de %s €" % _euros(liq))
+    if base is not None:
+        partes.append("base de cotización por contingencias comunes de %s €" % _euros(base))
+    if periodo:
+        nombre_mes = [k for k, x in MESES_N.items() if x == int(periodo[:2]) and k != "setiembre"][0]
+        cab = "Nómina de %s de %s" % (nombre_mes, periodo[3:])
+    else:
+        cab = "Nómina"
+    texto = cab + ": " + ", ".join(partes[:-1]) + (" y " if len(partes) > 1 else "") + partes[-1] + "."
+    return {"fecha": periodo, "tipo": "retribucion", "hecho": texto, "nomina": True, "cuadra": cuadra,
+            "comprobar_nomina": [] if cuadra else [_euros(x) for x in (dev, ded, liq, base) if x is not None]}
+
+
+RX_PARTIDA_MILES = re.compile(r"(?<![\d.,])(\d{1,3})\.\s+(\d{3},\d{2})(?!\d)")
+RX_PARTIDA_CENT = re.compile(r"(?<![\d,])(\d{1,3}(?:\.\d{3})*),\s+(\d{2})(?![\d,])")
+
+
+def _unir_cifras_partidas(texto):
+    """El OCR parte a veces una cifra con un espacio («2. 751,60», «401, 31»): se recompone."""
+    texto = RX_PARTIDA_MILES.sub(r"\1.\2", texto or "")
+    return RX_PARTIDA_CENT.sub(r"\1,\2", texto)
+
+
+def _mayor_de_linea(pie, rx):
+    for l in (pie or "").splitlines():
+        if rx.search(l):
+            cs = [c for c in (_centimos(x) for x in RX_CIFRA_OCR.findall(l)) if c and c >= 10000]
+            if cs:
+                return max(cs)
+    return None
+
+
+def bases_del_pie(pie):
+    """La base de formación profesional (la mayor cifra de su línea, junto al 0,10 %) y la base sujeta a IRPF
+    (la mayor de la línea del IRPF), que en el recibo oficial coincide con el total devengado salvo exentos."""
+    return (_mayor_de_linea(pie, re.compile(r"(?i)FORMACI[OÓ]N|APORTACI[OÓ]N")),
+            _mayor_de_linea(pie, re.compile(r"(?i)I\.?R\.?P\.?F")))
+
+
+def trio_de_nomina(pie, pistas=()):
+    """Las tres cifras del pie de la nómina que cuadran: devengado = deducciones + líquido. El OCR mezcla los
+    rótulos, pero la aritmética no engaña. Trampa conocida: en el bloque de bases, remuneración + prorrata = base
+    de cotización, que también suma. Por eso se prefiere el trío cuyo mayor es la base sujeta a IRPF (el
+    devengado), se descartan los que suman a la base de formación profesional y, si quedan varios, solo se toma
+    el que contenga alguna cifra leída por el modelo. Si no queda uno solo, no se adivina."""
+    pie = _unir_cifras_partidas(pie)
+    cifras = sorted({c for c in (_centimos(x) for x in RX_CIFRA_OCR.findall(pie)) if c and c >= 1000})
+    if len(cifras) > 40:
+        return None
+    conjunto = set(cifras)
+    trios = set()
+    for i, b in enumerate(cifras):
+        for c in cifras[i:]:
+            if b + c in conjunto:
+                trios.add((b + c, min(b, c), max(b, c)))
+    if not trios:
+        return None
+    base_fp, irpf = bases_del_pie(pie)
+    con_irpf = {t for t in trios if irpf and t[0] == irpf}
+    if len(con_irpf) == 1:
+        return next(iter(con_irpf))
+    if base_fp:
+        trios = {t for t in trios if t[0] != base_fp}
+    pistas = {x for x in pistas if x}
+    if len(trios) > 1 and pistas:
+        con_pista = {t for t in trios if pistas & set(t)}
+        if con_pista:
+            trios = con_pista
+    if len(trios) != 1:
+        return None
+    return next(iter(trios))
+
+
 def cifras_fuera_de_fila(hecho, paginas, pagina):
     """Importes que el hecho atribuye a un concepto («salario base de 1.099,98 €») y que en la página citada
     (o sus vecinas) no están en la fila de ese concepto ni en las dos de debajo de su rótulo: el modelo los ha cruzado."""
@@ -650,7 +891,7 @@ def cifras_fuera_de_fila(hecho, paginas, pagina):
 
 def fuente(h):
     base = "Doc. %d · pág. %d" % (h["doc"], h["pagina"])
-    if h.get("comprobar"):
+    if h.get("comprobar") and not h.get("revisado"):
         base += " · comprobar " + ", ".join(h["comprobar"])
     return base
 
@@ -763,7 +1004,7 @@ def secciones(caso):
 
 def como_texto(caso):
     """El caso en texto plano, para copiarlo y pegarlo en otra IA."""
-    l = ["CASO SINTÉTICO", "", AVISO, ""]
+    l = ["CASO SINTÉTICO"] + (["Asunto: " + caso["nombre_plantilla"]] if caso.get("plantilla", "general") != "general" else []) + ["", AVISO, ""]
     if caso["resumen"]:
         l += ["RESUMEN DEL CASO", caso["resumen"]]
         if caso.get("resumen_comprobar"):
@@ -773,6 +1014,10 @@ def como_texto(caso):
         l.append(titulo.upper())
         for h in hechos:
             l.append("- %s%s (%s)" % (("%s · " % h["fecha"]) if h["fecha"] else "", h["hecho"], fuente(h)))
+        l.append("")
+    if caso.get("faltan"):
+        l.append("DATOS QUE NO CONSTAN EN LOS DOCUMENTOS (%s)" % caso.get("nombre_plantilla", "").upper())
+        l += ["- " + x for x in caso["faltan"]]
         l.append("")
     if caso.get("discrepancias"):
         l.append("DATOS QUE NO COINCIDEN ENTRE DOCUMENTOS (COMPRUÉBELOS)")
@@ -810,7 +1055,8 @@ def escribir_pdf(caso, ruta):
     doc = SimpleDocTemplate(ruta, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm, bottomMargin=18 * mm,
                             title="Caso sintético", author=rutas.NOMBRE)
     h = [Paragraph("Caso sintético", tit),
-         Paragraph("Elaborado el %s con %s %s · %d documento(s), %d página(s)" % (
+         Paragraph(("Asunto: %s · " % e(caso["nombre_plantilla"]) if caso.get("plantilla", "general") != "general" else "") +
+                   "Elaborado el %s con %s %s · %d documento(s), %d página(s)" % (
              e(caso["fecha"]), e(rutas.NOMBRE), e(caso["version"]), len(caso["documentos"]), sum(d["paginas"] for d in caso["documentos"])), sub),
          Paragraph(e(AVISO), aviso)]
     if caso["resumen"]:
@@ -826,6 +1072,11 @@ def escribir_pdf(caso, ruta):
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, linea),
                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         h.append(t)
+    if caso.get("faltan"):
+        h.append(Paragraph("Datos que no constan en los documentos", h2))
+        h.append(Paragraph("Para un asunto de %s convendría tener estos datos, que no aparecen en los documentos tratados." % e(caso.get("nombre_plantilla", "").lower()), sub))
+        for x in caso["faltan"]:
+            h.append(Paragraph("• " + e(x), base))
     if caso.get("discrepancias"):
         h.append(Paragraph("Datos que no coinciden entre documentos", h2))
         h.append(Paragraph("El mismo dato aparece con valores distintos según el documento; compruébelo en los originales.", sub))
@@ -893,7 +1144,8 @@ def escribir_docx(caso, ruta):
         return "".join(xml) + par("", despues=60)
 
     cuerpo = [par(run("Caso sintético"), "Title"),
-              par(run("Elaborado el %s con %s %s · %d documento(s), %d página(s)" % (
+              par(run(("Asunto: %s · " % caso["nombre_plantilla"] if caso.get("plantilla", "general") != "general" else "") +
+                      "Elaborado el %s con %s %s · %d documento(s), %d página(s)" % (
                   caso["fecha"], rutas.NOMBRE, caso["version"], len(caso["documentos"]), sum(d["paginas"] for d in caso["documentos"])),
                   color="57534E", tam=18), despues=200),
               par(run(AVISO, color="57534E", tam=17, cursiva=True), sombra="FBF6EA", despues=240)]
@@ -905,6 +1157,10 @@ def escribir_docx(caso, ruta):
     for titulo, hechos in secciones(caso):
         cuerpo.append(par(run(titulo), "Heading1"))
         cuerpo.append(tabla([[(h["fecha"] or "—", True, None, 19), (h["hecho"], False, None, 19), (fuente(h), False, "78716C", 15)] for h in hechos]))
+    if caso.get("faltan"):
+        cuerpo.append(par(run("Datos que no constan en los documentos"), "Heading1"))
+        cuerpo.append(par(run("Para un asunto de %s convendría tener estos datos, que no aparecen en los documentos tratados." % caso.get("nombre_plantilla", "").lower(), color="57534E", tam=17, cursiva=True)))
+        cuerpo += [par(run("•  " + x)) for x in caso["faltan"]]
     if caso.get("discrepancias"):
         cuerpo.append(par(run("Datos que no coinciden entre documentos"), "Heading1"))
         cuerpo.append(par(run("El mismo dato aparece con valores distintos según el documento; compruébelo en los originales.", color="57534E", tam=17, cursiva=True)))
@@ -987,6 +1243,99 @@ def cargar(pid, ident):
     return caso
 
 
+def guardar_cambios(pid, ident, cambios, mapa=(), modelo=None):
+    """Aplica las correcciones hechas en la revisión: cada hecho se puede reescribir, cambiar de fecha, dar por
+    bueno o borrar; el resumen y las cuestiones, reescribir. Lo escrito a mano pasa también por la limpieza
+    (por si se cuela un nombre) y el Word y el PDF se vuelven a generar en el mismo sitio."""
+    caso = cargar(pid, ident)
+    hechos = caso["hechos"]
+    por_indice = {int(c["i"]): c for c in cambios.get("hechos", []) if str(c.get("i", "")).isdigit()}
+    # lo escrito a mano: datos del expediente, reglas y una pasada del modelo, como el resto del informe
+    escritos = [str(c["hecho"]) for c in por_indice.values() if str(c.get("hecho", "")).strip()]
+    if "resumen" in cambios:
+        escritos.append(str(cambios["resumen"]))
+    extra = list(mapa or [])
+    if escritos and modelo:
+        try:
+            extra += [x for x in motor.detectar_gemma("\n".join(escritos), modelo=modelo, costura=False)
+                      if x.get("tipo") != "F_NACIMIENTO" or not RX_FECHA.fullmatch(x.get("texto", "").strip())]
+        except Exception:  # noqa
+            pass
+    nuevos = []
+    for i, h in enumerate(hechos):
+        c = por_indice.get(i)
+        if c:
+            if c.get("borrar"):
+                continue
+            if "hecho" in c and str(c["hecho"]).strip() and str(c["hecho"]).strip() != h["hecho"]:
+                h["hecho"] = limpiar(str(c["hecho"]).strip()[:2000], extra)
+                h["editado"] = True
+            if "fecha" in c:
+                f = str(c["fecha"]).strip()
+                h["fecha"] = _fecha_normal(f) if f else ""
+            if c.get("revisado") or h.get("editado"):
+                h["revisado"], h["comprobar"] = True, []
+        nuevos.append(h)
+    nuevos.sort(key=lambda h: (_clave_fecha(h["fecha"]), h["doc"], h["pagina"]))
+    caso["hechos"] = nuevos
+    if "resumen" in cambios:
+        caso["resumen"] = limpiar(str(cambios["resumen"])[:8000], extra)
+        caso["resumen_comprobar"] = []
+    if "cuestiones" in cambios:
+        caso["cuestiones"] = [limpiar(str(x)[:600]) for x in cambios["cuestiones"] if str(x).strip()][:10]
+    caso["discrepancias"] = discrepancias(nuevos)
+    caso["revisado"] = time.strftime("%d/%m/%Y %H:%M")
+    for ruta, escribir in ((caso.get("docx"), escribir_docx), (caso.get("pdf"), escribir_pdf)):
+        if ruta and os.path.isdir(os.path.dirname(ruta)):
+            escribir(caso, ruta)
+    caso.pop("texto", None)
+    with open(os.path.join(_carpeta_fichas(pid), ident + ".json"), "w", encoding="utf-8") as f:
+        json.dump(caso, f, ensure_ascii=False, indent=1)
+    caso["texto"] = como_texto(caso)
+    c = _CASOS.get(pid)
+    if c and (c.estado.get("resultado") or {}).get("id") == ident:
+        c.estado["resultado"] = caso
+    return caso
+
+
+def cifras_y_fechas(texto):
+    """Lo que conviene señalar en el original: los importes y las fechas del hecho."""
+    return RX_IMPORTE.findall(texto or "") + re.findall(r"(?<!\d)\d{2}/\d{2}/\d{4}(?!\d)", texto or "")
+
+
+def rx_en_original(dato):
+    """Cómo puede estar escrito un importe o una fecha en el original (el OCR pone o quita puntos y espacios)."""
+    m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", dato)
+    if m:
+        d, mm, a = m.groups()
+        mes = [k for k, v in MESES_N.items() if v == int(mm)]
+        return re.compile(r"(?i)(?<!\d)0?%d ?[/.-] ?0?%d ?[/.-] ?(?:%s|%s)(?!\d)|(?<!\d)0?%d\s+de\s+(?:%s)\s+(?:de(?:l)?\s+)?%s"
+                          % (int(d), int(mm), a, a[2:], int(d), "|".join(mes), a))
+    digitos = re.sub(r"\D", "", dato)
+    return re.compile(r"(?<!\d)" + r"[ .,]?".join(digitos[:-2]) + r" ?[.,] ?" + r"".join(digitos[-2:]) + r"(?!\d)")
+
+
+def lineas_de_palabras(palabras):
+    """Las palabras de una página con texto (x0, y0, x1, y1, texto, bloque, línea, n.º) agrupadas en líneas con
+    el mismo formato que el OCR: {"texto", "rect", "palabras": [(Rect, inicio, fin)]}."""
+    from pdfdoc import Rect
+    lineas = {}
+    for w in palabras:
+        lineas.setdefault((w[5], w[6]), []).append(w)
+    res = []
+    for _, ws in sorted(lineas.items()):
+        texto, pals, r = "", [], None
+        for w in sorted(ws, key=lambda w: w[0]):
+            if texto:
+                texto += " "
+            caja = Rect(w[0], w[1], w[2], w[3])
+            pals.append((caja, len(texto), len(texto) + len(w[4])))
+            texto += w[4]
+            r = caja if r is None else r | caja
+        res.append({"texto": texto, "rect": r, "palabras": pals})
+    return res
+
+
 def carpetas_posibles(proyecto, archivos, modo):
     """Dónde puede haber casos sintéticos de este expediente (para poder abrirlos desde la aplicación)."""
     res = [os.path.join(modo["base"], CARPETA)]
@@ -1019,12 +1368,12 @@ _CASOS = {}
 _CERROJO = threading.Lock()
 
 
-def lanzar(proyecto, archivos, mapa, modo, modelo=None):
+def lanzar(proyecto, archivos, mapa, modo, modelo=None, plantilla=None):
     with _CERROJO:
         c = _CASOS.get(proyecto["id"])
         if c and c.estado["fase"] == "trabajando":
             return c.estado
-        c = Caso(proyecto, archivos, mapa, modelo)
+        c = Caso(proyecto, archivos, mapa, modelo, plantilla)
         _CASOS[proyecto["id"]] = c
     dest = destino(proyecto, archivos, modo)
     threading.Thread(target=c.ejecutar, args=(dest,), daemon=True).start()
