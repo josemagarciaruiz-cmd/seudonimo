@@ -120,8 +120,8 @@ PLANTILLAS["conciliacion"] = {
     "foco": "la solicitud de adaptación (art. 34.8 ET) o de reducción, su fecha y lo que se pide exactamente (días, horario, "
             "lugar, porcentaje de trabajo a distancia); a quién se cuida, su grado de dependencia o discapacidad y por qué necesita "
             "cuidado; la jornada y el régimen anteriores; la negociación (plazo de quince días) y cada propuesta con su fecha; la "
-            "respuesta de la empresa, su fecha y sus razones; el acuerdo, su duración y sus condiciones; el plazo de veinte días "
-            "hábiles para la demanda del art. 139 LRJS.",
+            "respuesta de la empresa, su fecha y sus razones; el acuerdo, su duración y sus condiciones; el plazo de caducidad de "
+            "veinte días hábiles para la demanda del art. 139 LRJS (es de caducidad, no de prescripción).",
     "clave": ["Fecha de la solicitud", "Medida solicitada", "Persona a cargo y su necesidad de cuidado", "Régimen anterior",
               "Respuesta de la empresa y su fecha", "Razones de la empresa", "Acuerdo alcanzado y su duración"]}
 EQUIVALENCIAS = {"seguridad_social": "seguridad_social", "despido": "despido", "cantidad": "cantidad", "conciliacion": "conciliacion"}
@@ -142,7 +142,7 @@ ESQUEMA_RESUMEN = {
 
 PROMPT_RESUMEN = """Eres un graduado social español. Con la lista de HECHOS de un expediente (ya sin datos personales), escribe:
 - «resumen»: el caso contado en dos o tres párrafos claros (sin añadir calificativos que no estén en los HECHOS: si un hecho no dice que una base es diaria o mensual, tú tampoco), en orden cronológico, con las fechas exactas, cuantías y datos médicos que importen. Usa siempre «la persona trabajadora» y expresiones neutras en cuanto al género, también en la profesión («responsable de almacén», no «jefa»). No añadas nada que no esté en los HECHOS.
-- «cuestiones»: de tres a seis cuestiones jurídicas concretas que convendría analizar (plazos, requisitos, grado, contingencia, base reguladora, recurso procedente…), cada una en una frase.
+- «cuestiones»: de tres a seis cuestiones jurídicas concretas que convendría analizar, cada una en una frase y propias de ESTE asunto (plazos, requisitos, prueba, recurso procedente…); no metas conceptos de otra materia (grado, contingencia o base reguladora solo si es un asunto de Seguridad Social).
 No escribas nombres de personas, empresas, lugares ni números de documentos."""
 
 GENERICOS = {
@@ -281,6 +281,30 @@ PROFESIONES = {"administrativa": "administrativo", "limpiadora": "limpiador", "c
 RX_PROFESION = re.compile(r"(?i)\b(?:(la|una|esta|dicha)\s+)?(%s)\b" % "|".join(re.escape(k) for k in sorted((k for k, v in PROFESIONES.items() if k != v), key=len, reverse=True)))
 
 ARTICULOS = {"la": "el", "una": "un", "esta": "este", "dicha": "dicho"}
+RX_PROFESION_FEM = re.compile(r"(?i)\b(?:(la|una|esta|dicha)\s+)?(t[ée]cnica|m[ée]dica|qu[íi]mica|f[íi]sica|mec[áa]nica|inform[áa]tica|"
+                              r"psic[óo]loga|abogada|economista|ingeniera|arquitecta|educadora|monitora|conductora|"
+                              r"trabajadora social)(?=\s+(?:en\b|superior|intermedi[oa]|especialista|sanitari[oa]|titulad[oa]|colegiad[oa]|"
+                              r"de\s+(?:prevenci|riesgos|laboratorio|sistemas|empleo|recursos|selecci|familia|guardia|atenci|urgencias|"
+                              r"cabecera|nivel|grado|formaci|calidad|mantenimiento|obra|proyectos)))")
+FEM_A_GEN = {"tecnica": "técnico", "técnica": "técnico", "medica": "médico", "médica": "médico", "quimica": "químico",
+             "química": "químico", "fisica": "físico", "física": "físico", "mecanica": "mecánico", "mecánica": "mecánico",
+             "informatica": "informático", "informática": "informático", "psicologa": "psicólogo", "psicóloga": "psicólogo",
+             "abogada": "abogado", "economista": "economista", "ingeniera": "ingeniero", "arquitecta": "arquitecto",
+             "educadora": "educador", "monitora": "monitor", "conductora": "conductor", "trabajadora social": "trabajador social"}
+
+
+def _profesion_fem(m):
+    art, prof = m.group(1), FEM_A_GEN[m.group(2).lower()]
+    if m.group(2)[0].isupper():
+        prof = prof[0].upper() + prof[1:]
+    if not art:
+        return prof
+    nuevo = ARTICULOS[art.lower()]
+    return (nuevo[0].upper() + nuevo[1:] if art[0].isupper() else nuevo) + " " + prof
+
+
+RX_ASCENDIENTE = re.compile(r"(?i)\b(?:la|el|una|un|su)\s+(?:persona\s+)?(?:ascendiente|descendiente|progenitor[a]?)"
+                            r"(\s+(?:de|en)\s+(?:primer|segundo|1\.?er|2\.?º)\s+grado(?:\s+(?:por|de)\s+(?:consanguinidad|afinidad))?)?")
 
 
 def _profesion(m):
@@ -335,6 +359,8 @@ def limpiar(texto, mapa=()):
     texto = re.sub(r"(?i),?\s*(?:con|y)\s+(?:el\s+)?(?:DNI|NIE|NIF|NAF|n[úu]mero de afiliaci[óo]n)\s+\[dato omitido\]", "", texto)
     texto = re.sub(r"(?i)\b(?:do[ñn]a|dña\.?|don|d\.|sr\.|sra\.|srta\.|se[ñn]ora?|se[ñn]orita)\s+(?=\[nombre omitido\])", "", texto)
     texto = RX_PROFESION.sub(_profesion, texto)
+    texto = RX_PROFESION_FEM.sub(_profesion_fem, texto)
+    texto = RX_ASCENDIENTE.sub(lambda m: ("Un" if m.group(0)[0].isupper() else "un") + " familiar" + (m.group(1) or ""), texto)
     texto = re.sub(r"\b(\d{1,3}(?:\.\d{3})+,\d{2})\s?%", r"\1 €", texto)      # un importe de miles no es un porcentaje
     for rx, neutro in NEUTROS:
         texto = rx.sub(lambda m, n=neutro: n[0].upper() + n[1:] if m.group(0)[0].isupper() else n, texto)

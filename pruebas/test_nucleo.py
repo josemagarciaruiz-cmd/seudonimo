@@ -835,3 +835,12 @@ def test_caso_sintetico_rangos_anios_tipos_y_pulido():
     assert s.pulir("un centro de trabajo envía el horario de el cuidador y documentos de un familiar, de un familiar y el NASS.") == \
         "Un centro de trabajo envía el horario del cuidador y documentos de un familiar y el NASS."
     assert "conciliacion" in s.PLANTILLAS and s.PLANTILLAS["conciliacion"]["clave"]
+
+
+def test_caso_sintetico_profesion_femenina_y_ascendiente():
+    import sintetico as s
+    assert s.limpiar("La persona trabajadora, técnica en prevención, inició") == "La persona trabajadora, técnico en prevención, inició"
+    assert s.limpiar("la oficina técnica de la empresa") == "La oficina técnica de la empresa"
+    assert s.limpiar("La persona ascendiente de primer grado por consanguinidad necesita cuidado.") == \
+        "Un familiar de primer grado por consanguinidad necesita cuidado."
+    assert "base reguladora solo si" in s.PROMPT_RESUMEN

@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.10.3 · 29 de noviembre de 2026
+
+Últimos ajustes del caso sintético tras la prueba con el expediente de adaptación de jornada:
+
+- **Profesión sin género.** «Técnica en prevención» delataba el sexo; ahora «técnica», «médica», «ingeniera», «abogada», «psicóloga»… seguidas de su especialidad («en», «superior», «de prevención», «de familia»…) se escriben con el nombre genérico de la categoría. «La oficina técnica» o «la mecánica del vehículo» no se tocan.
+- **Parentesco.** «La persona ascendiente (o descendiente, o progenitora) de primer grado» pasa a «un familiar de primer grado»: se conserva el grado, que en el art. 34.8 ET importa, pero no si es el padre, la madre o un hijo.
+- **Cuestiones de la materia.** Las cuestiones a analizar ya no traen conceptos de otra materia (en la prueba proponía la «base reguladora» en una adaptación de jornada). En la conciliación, el plazo del art. 139 LRJS se trata como de caducidad.
+
 ## 0.10.2 · 29 de noviembre de 2026
 
 - **«Datos que no constan», fiable.** Al preguntar al modelo qué datos faltan, daba por ausentes casi todos (en la prueba, 6 de 7 que sí estaban en el dossier). Ahora se le pregunta al revés: en qué hecho consta cada dato, con su número; falta solo lo que no sabe situar en un hecho que exista. En la prueba, de 6 «faltan» se pasó a 1 («Razones de la empresa», que de verdad no constaban: la empresa concedió la medida).
