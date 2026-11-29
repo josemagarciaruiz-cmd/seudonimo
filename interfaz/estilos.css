@@ -575,3 +575,4 @@ body.mesa-ocupada .pag-marco img { opacity: .6; }
 .sint-previos li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--linea-suave); font-size: 14px; }
 .sint-otra { margin: 4px 0 0; }
 .aviso-error { padding: 10px 12px; border-radius: var(--r-medio); background: var(--rojo-claro); color: var(--rojo); margin: 0 0 12px; }
+.sint-dudosos { display: block; margin-top: 4px; color: var(--ambar); font-size: 13px; }

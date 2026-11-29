@@ -1893,7 +1893,8 @@ function pintarSintetico() {
   }
   if (SINT.caso) {
     const c = SINT.caso;
-    el.innerHTML = `<div class="sint-listo"><b>Caso sintético listo</b> · ${c.hechos.length} hecho${c.hechos.length === 1 ? "" : "s"} de ${c.documentos.length} documento${c.documentos.length === 1 ? "" : "s"}.</div>
+    const dudosos = c.hechos.filter((h) => (h.comprobar || []).length).length + ((c.resumen_comprobar || []).length ? 1 : 0);
+    el.innerHTML = `<div class="sint-listo"><b>Caso sintético listo</b> · ${c.hechos.length} hecho${c.hechos.length === 1 ? "" : "s"} de ${c.documentos.length} documento${c.documentos.length === 1 ? "" : "s"}.${dudosos ? ` <span class="sint-dudosos">${dudosos === 1 ? "Uno lleva" : dudosos + " llevan"} «comprobar»: alguna cifra no aparece tal cual en el original.</span>` : ""}</div>
       <div class="sint-botones">
         <button type="button" class="boton boton-principal" id="sint-copiar">Copiar para otra IA</button>
         <button type="button" class="boton" data-sint-abrir="${esc(c.docx)}">Abrir el Word</button>

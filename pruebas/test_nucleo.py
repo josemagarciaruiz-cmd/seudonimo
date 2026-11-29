@@ -618,7 +618,60 @@ def test_caso_sintetico(tmp_path):
         assert "Marta" not in z.read("word/document.xml").decode("utf-8")
     assert not os.path.exists(os.path.splitext(r["docx"])[0] + ".json")   # la clave de archivos no va junto al Word
     assert sintetico.previos(99) and sintetico.cargar(99, r["id"])["texto"] == texto
+    assert all(not h["comprobar"] for h in r["hechos"])
+    assert sintetico.cifras_sin_respaldo("Base de 1.705,81 € y líquido de 1.523,40 €.", ["Base reguladora 1523,40 euros"], 1) == ["1.705,81"]
+    assert sintetico.cifras_sin_respaldo("Importe de 8.188,43 €.", ["Total 8.188, 43"], 1) == []
     limpio = sintetico.limpiar("Doña Ana Gil, de Tías, con domicilio en Calle Mayor 3, Arrecife, 28 de noviembre de 2026. La trabajadora "
                                "nació el 01/02/1970.", [{"texto": "Ana Gil", "tipo": "PERSONA"}, {"texto": "01/02/1970", "tipo": "F_NACIMIENTO"}])
     assert "28 de noviembre de 2026" in limpio and "1970" not in limpio and "Doña" not in limpio and "Tías" not in limpio
     assert "La persona trabajadora" in limpio
+    limpio = sintetico.limpiar("Administrativo para el cabildo; seguimiento en el Servicio Canario de la Salud. Tratamiento: Captopril 25 mg, "
+                               "Etonogestrel 0.12 mg, Etinilestradiol 0.015 mg y Sertralina 50 mg. Trabaja en la su centro de trabajo.")
+    assert "cabildo" not in limpio.lower() and "Canario" not in limpio and "una administración pública" in limpio
+    assert "Etonogestrel" not in limpio and "Etinilestradiol" not in limpio and "Captopril 25 mg" in limpio and "Sertralina 50 mg" in limpio
+    assert "la su" not in limpio and "un centro de trabajo" in limpio
+    assert sintetico._fecha_normal("05/2026") == "05/2026" and sintetico._clave_fecha("05/2026") < sintetico._clave_fecha("01/06/2026")
+    assert sintetico._parecidos("La persona trabajadora cuenta con antigüedad en la empresa desde el 12/12/2000.",
+                                "La persona trabajadora tiene una fecha de antigüedad de 12/12/2000.")
+    assert not sintetico._parecidos("La base de cotización es de 2.675,95 €.", "La base de cotización es de 3.401,68 €.")
+    limpio = sintetico.limpiar("Categoría de auxiliar administrativa. La jefa de sala avisó a una encargada. Retención de 3.535,09 %; IRPF del 15,68%.")
+    assert "administrativa" not in limpio and "El jefe de sala" in limpio and "un encargado" in limpio
+    assert "3.535,09 €" in limpio and "15,68%" in limpio
+
+
+def test_caso_sintetico_respuesta_cortada_se_parte():
+    """Si el modelo devuelve una respuesta vacía o cortada, el trozo se parte en dos y no se pierden hechos."""
+    import sintetico
+    llamadas = []
+
+    class Falso:
+        def estructurado(self, modelo, mensajes, esquema, opciones=None):
+            txt = mensajes[-1]["content"]
+            llamadas.append((len(txt), (opciones or {}).get("num_predict")))
+            if len(txt) > 3000:
+                return {}                                   # como una respuesta cortada por el tope
+            pags = [int(x) for x in re.findall(r"\[\[Página (\d+)\]\]", txt)]
+            return {"hechos": [{"fecha": "", "pagina": pags[-1], "tipo": "otro", "hecho": "Hecho de la página %d del documento." % pags[-1]}]}
+    import re
+    texto = "".join("[[Página %d]]\n%s\n" % (n, "texto de relleno " * 100) for n in (1, 2, 3))
+    c = sintetico.Caso({"id": 1, "nombre": "x"}, [], [])
+    hechos = c._extraer(Falso(), texto)
+    assert len(hechos) >= 2 and {h["pagina"] for h in hechos} >= {1, 3}
+    assert all(n == sintetico.SALIDA_HECHOS for _, n in llamadas)
+
+
+def test_caso_sintetico_trozo_vacio_se_pregunta_por_paginas():
+    """Una hoja genérica junto a otra con hechos puede dejar el trozo vacío: se reintenta página a página."""
+    import re
+    import sintetico
+
+    class Falso:
+        def estructurado(self, modelo, mensajes, esquema, opciones=None):
+            txt = mensajes[-1]["content"]
+            pags = re.findall(r"\[\[Página (\d+)\]\]", txt)
+            if len(pags) > 1:
+                return {"hechos": []}
+            return {"hechos": [{"fecha": "10/04/2026", "pagina": int(pags[0]), "tipo": "resolucion", "hecho": "Acuse de la página %s." % pags[0]}]}
+    texto = "[[Página 4]]\n%s\n[[Página 5]]\n%s\n" % ("protección de datos " * 20, "acuse de notificación " * 20)
+    hechos = sintetico.Caso({"id": 1, "nombre": "x"}, [], [])._extraer(Falso(), texto)
+    assert [h["pagina"] for h in hechos] == [4, 5]

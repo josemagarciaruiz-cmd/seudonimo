@@ -24,6 +24,8 @@ import rutas
 from version import VERSION
 
 TAM = 4500                    # letras de original por llamada al modelo
+SALIDA_HECHOS = 3000          # tope de tokens de cada respuesta: sin él, el modelo puede quedarse repitiendo sin fin
+SALIDA_RESUMEN = 2500
 CARPETA = "Casos sintéticos"
 
 TIPOS = {
@@ -32,13 +34,14 @@ TIPOS = {
     "medico": "Datos médicos: diagnósticos, síntomas, pruebas, tratamientos y limitaciones",
     "laboral": "Relación laboral: profesión, categoría, puesto y funciones",
     "prestacion": "Prestaciones, bases reguladoras y cuantías",
+    "retribucion": "Retribuciones, nóminas, bases de cotización y datos fiscales",
     "procedimiento": "Procedimiento: solicitudes, reclamaciones, recursos y plazos",
     "otro": "Otros hechos relevantes",
 }
 
 ESQUEMA_HECHOS = {
     "type": "object",
-    "properties": {"hechos": {"type": "array", "items": {"type": "object", "properties": {
+    "properties": {"hechos": {"type": "array", "maxItems": 30, "items": {"type": "object", "properties": {
         "fecha": {"type": "string"}, "pagina": {"type": "integer"},
         "tipo": {"type": "string", "enum": list(TIPOS)}, "hecho": {"type": "string"}},
         "required": ["fecha", "pagina", "tipo", "hecho"]}}},
@@ -50,12 +53,13 @@ PROMPT_HECHOS = """Trabajas en un despacho laboralista español. Vas a leer una 
 Extrae los HECHOS que hacen falta para trabajar jurídicamente el caso. Cada hecho es una frase completa, autónoma y en tercera persona, en español.
 
 CONSERVA EXACTAMENTE, tal como aparecen:
-- las fechas (escríbelas en formato dd/mm/aaaa) y los plazos;
+- las fechas (escríbelas en formato dd/mm/aaaa; si solo consta el mes, mm/aaaa) y los plazos;
 - los importes, porcentajes, bases reguladoras, grados de incapacidad y contingencias;
-- los diagnósticos, patologías, síntomas, pruebas, tratamientos, secuelas y limitaciones funcionales;
+- los diagnósticos (con su código si consta), patologías, síntomas, pruebas, tratamientos, evolución, secuelas y limitaciones funcionales;
+- la fecha en que se notificó o se accedió a cada resolución, si consta (de ella dependen los plazos);
 - la profesión habitual, la categoría profesional y las funciones del puesto (en forma neutra: «responsable de almacén», no «jefa»);
 - el sentido de cada resolución, solicitud, reclamación o recurso, y las normas y artículos citados;
-- los organismos públicos por su nombre genérico (el INSS, la TGSS, el SEPE, el servicio público de salud, el juzgado de lo social, el equipo de valoración de incapacidades).
+- los organismos públicos por su nombre genérico (el INSS, la TGSS, el SEPE, el servicio público de salud, el juzgado, el equipo de valoración de incapacidades).
 
 NO ESCRIBAS NUNCA:
 - nombres de personas (di «la persona trabajadora», «un familiar», «el facultativo», «el inspector médico»);
@@ -63,9 +67,19 @@ NO ESCRIBAS NUNCA:
 - nacionalidad, domicilio, localidad, provincia, isla ni el nombre de la dirección provincial;
 - el nombre de la empresa (di «la empresa»), de la mutua (di «la mutua colaboradora»), del hospital o centro médico (di «un centro hospitalario»), del despacho ni del juzgado concreto;
 - DNI, NIE, NAF, números de expediente, de registro, de afiliación, de historia clínica o de autos, códigos CSV, teléfonos, correos, cuentas bancarias ni firmas;
-- la fecha de nacimiento: si aparece, indica solo la edad en años en la fecha de la resolución principal.
+- la fecha de nacimiento: si aparece, indica solo la edad en años en la fecha de la resolución principal;
+- organismos o nombres que delaten la comunidad autónoma o la isla (cabildo, ayuntamiento de un sitio, servicio canario o andaluz de salud, gobierno o consejería de una comunidad): di «una administración pública» o «el servicio público de salud»;
+- anticonceptivos ni tratamientos que dejen ver el sexo (el resto de la medicación sí se conserva, con su dosis).
 
-En «pagina» pon el número N de la marca [[Página N]] donde está el hecho. Si un hecho no tiene fecha, deja «fecha» vacía. No inventes nada que no esté en el texto, no repitas el texto legal genérico de los impresos (pies de recurso, protección de datos) y no saques hechos de portadas o membretes. Si no hay hechos relevantes, devuelve una lista vacía."""
+NO EXTRAIGAS el texto genérico de los impresos: obligaciones o plazos de la declaración de la renta, protección de datos, instrucciones de notificación electrónica o de acceso a la sede, horas de acceso, pies de recurso repetidos.
+
+NÓMINAS, CERTIFICADOS Y MOVIMIENTOS: de cada nómina, UN solo hecho con el periodo, el total devengado, la base de cotización por contingencias comunes y el líquido, y los complementos de antigüedad, categoría o incapacidad temporal si los hay; nada de cuotas de la empresa ni de deducciones una a una. De un certificado fiscal, un hecho con lo percibido y lo retenido en el ejercicio. De los movimientos bancarios, solo los cobros de prestaciones, uno por cobro.
+
+TIPO: usa «retribucion» para nóminas, bases de cotización, certificados fiscales y cobros; «prestacion» para lo que reconoce o paga la Seguridad Social; «medico» para todo lo clínico.
+
+LA FECHA DE CADA HECHO es la del día en que ocurrió (una baja, una resolución, un informe, un cobro). Los datos permanentes (diagnóstico de base, categoría, régimen, lateralidad, antigüedad ya reconocida) van sin fecha: no les pongas la fecha del documento.
+
+En «pagina» pon el número N de la marca [[Página N]] donde está el hecho. Si un hecho no tiene fecha, deja «fecha» vacía. Como mucho 30 hechos, cada uno una sola vez (si el mismo dato se repite en varias páginas, escríbelo una vez) y en una o dos frases. No inventes nada que no esté en el texto, no repitas el texto legal genérico de los impresos (pies de recurso, protección de datos) y no saques hechos de portadas o membretes. Si no hay hechos relevantes, devuelve una lista vacía."""
 
 ESQUEMA_RESUMEN = {
     "type": "object",
@@ -74,13 +88,13 @@ ESQUEMA_RESUMEN = {
 }
 
 PROMPT_RESUMEN = """Eres un graduado social español. Con la lista de HECHOS de un expediente (ya sin datos personales), escribe:
-- «resumen»: el caso contado en dos o tres párrafos claros, en orden cronológico, con las fechas exactas, cuantías y datos médicos que importen. Usa siempre «la persona trabajadora» y expresiones neutras en cuanto al género, también en la profesión («responsable de almacén», no «jefa»). No añadas nada que no esté en los HECHOS.
+- «resumen»: el caso contado en dos o tres párrafos claros (sin añadir calificativos que no estén en los HECHOS: si un hecho no dice que una base es diaria o mensual, tú tampoco), en orden cronológico, con las fechas exactas, cuantías y datos médicos que importen. Usa siempre «la persona trabajadora» y expresiones neutras en cuanto al género, también en la profesión («responsable de almacén», no «jefa»). No añadas nada que no esté en los HECHOS.
 - «cuestiones»: de tres a seis cuestiones jurídicas concretas que convendría analizar (plazos, requisitos, grado, contingencia, base reguladora, recurso procedente…), cada una en una frase.
 No escribas nombres de personas, empresas, lugares ni números de documentos."""
 
 GENERICOS = {
     "PERSONA": "[nombre omitido]", "EMPRESA": "la empresa", "DOMICILIO": "[domicilio omitido]",
-    "F_NACIMIENTO": "[fecha de nacimiento omitida]", "DEPARTAMENTO": "su centro de trabajo",
+    "F_NACIMIENTO": "[fecha de nacimiento omitida]", "DEPARTAMENTO": "un centro de trabajo",
 }
 OMITIDO = "[dato omitido]"
 
@@ -99,6 +113,28 @@ RX_LUGAR = re.compile(r"(?<![\wÁÉÍÓÚÜÑáéíóúüñ])(?:%s)(?![\wÁÉÍ�
     re.escape(x) for x in sorted(LUGARES, key=len, reverse=True)), re.I)
 RX_PROVINCIAL = re.compile(r"(?i)(direcci[oó]n\s+provincial|delegaci[oó]n\s+provincial|subdelegaci[oó]n\s+del\s+gobierno)\s+(?:de\s+|en\s+)?(?:la\s+|las\s+|los\s+|el\s+)?\[lugar omitido\]")
 RX_FECHA = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})")
+RX_MES = re.compile(r"^\s*(\d{1,2})[/.-](\d{4})\s*$")
+# organismos que delatan la comunidad o la isla, y su forma genérica
+INSTITUCIONES = [
+    (r"servicio\s+(?:canario|andaluz|madrile[ñn]o|gallego|vasco|murciano|riojano|aragon[eé]s|navarro|extreme[ñn]o|cántabro|cantabro)\s+de\s+(?:la\s+)?salud|\bSCS\b|\bSAS\b|\bSERMAS\b|\bSERGAS\b|\bSESCAM\b|\bSACYL\b|\bOsakidetza\b|\bICS\b|Institut\s+Catal[àa]\s+de\s+la\s+Salut|Servei\s+de\s+Salut[\w\s]{0,20}", "el servicio público de salud"),
+    (r"(?:excelent[íi]simo\s+)?cabildo(?:\s+insular)?(?:\s+de\s+\[lugar omitido\])?|consell\s+insular|diputaci[óo]n\s+(?:provincial|foral)(?:\s+de\s+\[lugar omitido\])?", "una administración pública"),
+    (r"(?:gobierno|junta|xunta|generalitat|comunidad\s+aut[óo]noma|principado)\s+(?:de\s+)?(?:canarias|andaluc[íi]a|galicia|catalunya|cataluña|valenciana|castilla[\w\s-]{0,12}|extremadura|arag[óo]n|asturias|murcia|navarra|madrid|cantabria|la\s+rioja|euskadi|pa[íi]s\s+vasco|illes\s+balears|\[lugar omitido\])", "una administración autonómica"),
+    (r"ayuntamiento\s+de\s+\[lugar omitido\]", "un ayuntamiento"),
+]
+RX_INSTITUCIONES = [(re.compile(r"(?:\b(el|la|los|las|del|al)\s+)?(?:%s)" % a, re.I), b) for a, b in INSTITUCIONES]
+
+
+def _institucion(generico):
+    """Sustituye el organismo con su artículo: «del cabildo» → «de una administración pública»."""
+    def f(m):
+        art = (m.group(1) or "").lower()
+        return ("de " if art == "del" else "a " if art == "al" else "") + generico
+    return f
+RX_GENTILICIO = re.compile(r"(?i)\b(?:canari[oa]s?|conejer[oa]s?|majorer[oa]s?|tinerfe[ñn][oa]s?|grancanari[oa]s?|palmer[oa]s?|herre[ñn][oa]s?|gomer[oa]s?)\b")
+# medicamentos que dejan ver el sexo (anticonceptivos, hormonales y de próstata o erección)
+RX_SEXO_FARMACO = re.compile(r"(?i)\b(?:etinilestradiol|etonogestrel|levonorgestrel|desogestrel|drospirenona|dienogest|noretisterona|nomegestrol|"
+                             r"ciproterona|estradiol|estr[oó]geno|progesterona|anticonceptiv\w*|anillo vaginal|diu\b|tamsulosina|finasterida|"
+                             r"dutasterida|silodosina|testosterona|sildenafilo|tadalafilo|vardenafilo)\b(?:\s+[\d.,]+\s*(?:mg|mcg|µg|microgramos|g)(?:\s*/\s*[\d.,]+\s*(?:mg|mcg|µg|microgramos))?)?")
 
 
 # ------------------------------------------------------------------ lectura
@@ -139,6 +175,9 @@ def _trozos(paginas):
 # ------------------------------------------------------------------ limpieza
 
 def _clave_fecha(f):
+    mm = RX_MES.match(f or "")
+    if mm:
+        return (int(mm.group(2)), int(mm.group(1)), 0)
     m = RX_FECHA.search(f or "")
     if not m:
         return (9999, 99, 99)
@@ -149,6 +188,9 @@ def _clave_fecha(f):
 
 
 def _fecha_normal(f):
+    mm = RX_MES.match(f or "")
+    if mm and 1 <= int(mm.group(1)) <= 12:
+        return "%02d/%s" % (int(mm.group(1)), mm.group(2))       # solo consta el mes: no se inventa el día
     m = RX_FECHA.search(f or "")
     if not m:
         return ""
@@ -164,6 +206,31 @@ NEUTROS = [(re.compile(r"(?i)\b(?:la|el)\s+%s\b" % a), b) for a, b in (
     (r"afectad[oa]", "la persona afectada"), (r"asegurad[oa]", "la persona asegurada"),
     (r"(?:recurrente)", "la parte recurrente"), (r"paciente", "la persona"))]
 NEUTROS.append((re.compile(r"(?i)\bla persona persona\b"), "la persona"))
+
+# categorías y profesiones en femenino: se escriben con el nombre genérico de la categoría (como en los convenios)
+PROFESIONES = {"administrativa": "administrativo", "limpiadora": "limpiador", "camarera": "camarero", "cocinera": "cocinero",
+               "dependienta": "dependiente", "enfermera": "enfermero", "cajera": "cajero", "recepcionista": "recepcionista",
+               "gobernanta": "gobernante", "ayudanta": "ayudante", "encargada": "encargado", "operaria": "operario",
+               "peona": "peón", "oficiala": "oficial", "vendedora": "vendedor", "teleoperadora": "teleoperador",
+               "cuidadora": "cuidador", "gerocultora": "gerocultor", "auxiliar administrativa": "auxiliar administrativo",
+               "técnica": "técnico", "jefa": "jefe", "directora": "director", "coordinadora": "coordinador",
+               "supervisora": "supervisor", "conductora": "conductor", "monitora": "monitor", "educadora": "educador",
+               "profesora": "profesor", "maestra": "maestro", "abogada": "abogado", "médica": "médico", "psicóloga": "psicólogo",
+               "fisioterapeuta": "fisioterapeuta", "contable": "contable", "socorrista": "socorrista"}
+RX_PROFESION = re.compile(r"(?i)\b(?:(la|una|esta|dicha)\s+)?(%s)\b" % "|".join(re.escape(k) for k in sorted((k for k, v in PROFESIONES.items() if k != v), key=len, reverse=True)))
+
+ARTICULOS = {"la": "el", "una": "un", "esta": "este", "dicha": "dicho"}
+
+
+def _profesion(m):
+    art, prof = m.group(1), PROFESIONES[m.group(2).lower()]
+    if m.group(2)[0].isupper():
+        prof = prof[0].upper() + prof[1:]
+    if not art:
+        return prof
+    nuevo = ARTICULOS[art.lower()]
+    return (nuevo[0].upper() + nuevo[1:] if art[0].isupper() else nuevo) + " " + prof
+
 
 RX_FECHA_TEXTO = re.compile(r"(?i)\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|"
                             r"agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?:\s+de(?:l)?\s+\d{4})?\b")
@@ -194,11 +261,20 @@ def limpiar(texto, mapa=()):
     texto = re.sub("[\ue100-\uf8ff]", lambda m: guardadas[ord(m.group(0)) - 0xE100] if ord(m.group(0)) - 0xE100 < len(guardadas) else "", texto)
     texto = motor.MARCADOR.sub(lambda m: GENERICOS.get(m.group(0)[1:].rsplit("_", 1)[0], OMITIDO), texto)
     texto = RX_LUGAR.sub("[lugar omitido]", texto)
+    for rx, generico in RX_INSTITUCIONES:
+        texto = rx.sub(_institucion(generico), texto)
+    texto = RX_GENTILICIO.sub("", texto)
     texto = RX_PROVINCIAL.sub(lambda m: m.group(1).lower(), texto)
+    texto = RX_SEXO_FARMACO.sub("\ue0ff", texto)
+    texto = re.sub(r"(?:\s*(?:,|\by\b)\s*\ue0ff)+|\ue0ff(?:\s*(?:,|\by\b)\s*)?", "", texto)
+    texto = re.sub(r"(?i)\b(?:una|la|el|un)\s+(su|un)\s+centro de trabajo", "un centro de trabajo", texto)
+    texto = re.sub(r"(?i)\b(?:del|de la|de una)\s+un centro de trabajo", "de un centro de trabajo", texto)
     texto = re.sub(r"\s*\(\s*\[lugar omitido\]\s*\)", "", texto)
     texto = re.sub(r",?\s+(?:de|en|desde|residente en|vecin[oa] de)\s+\[lugar omitido\]", "", texto)
     texto = re.sub(r"(?i),?\s*(?:con|y)\s+(?:el\s+)?(?:DNI|NIE|NIF|NAF|n[úu]mero de afiliaci[óo]n)\s+\[dato omitido\]", "", texto)
     texto = re.sub(r"(?i)\b(?:do[ñn]a|dña\.?|don|d\.|sr\.|sra\.|srta\.|se[ñn]ora?|se[ñn]orita)\s+(?=\[nombre omitido\])", "", texto)
+    texto = RX_PROFESION.sub(_profesion, texto)
+    texto = re.sub(r"\b(\d{1,3}(?:\.\d{3})+,\d{2})\s?%", r"\1 €", texto)      # un importe de miles no es un porcentaje
     for rx, neutro in NEUTROS:
         texto = rx.sub(lambda m, n=neutro: n[0].upper() + n[1:] if m.group(0)[0].isupper() else n, texto)
     texto = re.sub(r"[ \t]{2,}", " ", texto)
@@ -207,9 +283,19 @@ def limpiar(texto, mapa=()):
     return texto.strip()
 
 
-def _parecidos(a, b):
-    ka, kb = set(motor.clave(a).split()), set(motor.clave(b).split())
-    return bool(ka and kb) and len(ka & kb) / max(len(ka), len(kb)) > 0.8
+VACIAS = set("a al ante bajo con de del desde el en entre es esta este ha han la las le lo los mas no o para por que se segun sin su sus un una y ya "
+             "persona trabajadora tiene cuenta con fecha".split())
+
+
+def _parecidos(a, b, umbral=0.6):
+    """Mismo hecho contado de otra manera: comparten la mayoría de las palabras con contenido y todas sus cifras."""
+    pa = set(re.findall(r"\w+", motor.clave(a))) - VACIAS
+    pb = set(re.findall(r"\w+", motor.clave(b))) - VACIAS
+    if not pa or not pb:
+        return False
+    if {x for x in pa if x[0].isdigit()} ^ {x for x in pb if x[0].isdigit()}:
+        return False                                     # cifras distintas: hechos distintos
+    return len(pa & pb) / min(len(pa), len(pb)) >= umbral
 
 
 # ------------------------------------------------------------------ el caso
@@ -237,6 +323,36 @@ class Caso:
             self.estado.update(fase="error", error=str(e)[:300], mensaje="No se ha podido crear el caso sintético.")
         return self.estado
 
+    def _extraer(self, prov, texto, nivel=0):
+        """Hechos de un trozo. Si la respuesta llega vacía o cortada (el tope de salida la deja sin
+        cerrar), se parte el trozo en dos por un salto de página o de línea y se pide cada mitad."""
+        self._comprobar()
+        mensajes = [{"role": "system", "content": PROMPT_HECHOS}, {"role": "user", "content": 'TEXTO:\n"""\n' + texto + '\n"""'}]
+        try:
+            r = prov.estructurado(self.modelo, mensajes, ESQUEMA_HECHOS, opciones={"num_predict": SALIDA_HECHOS})
+        except Exception:  # noqa
+            r = None
+        if isinstance(r, dict) and isinstance(r.get("hechos"), list):
+            paginas = re.split(r"(?=\[\[Página \d+\]\])", texto)
+            paginas = [x for x in paginas if len(re.sub(r"\[\[Página \d+\]\]|\s", "", x)) > 40]
+            if not r["hechos"] and nivel == 0 and len(paginas) > 1:
+                # una hoja genérica (protección de datos, instrucciones) puede hacer que el modelo
+                # descarte el trozo entero: se pregunta página a página
+                return [h for x in paginas for h in self._extraer(prov, x, 3)]
+            return r["hechos"]
+        if nivel >= 2 or len(texto) < 1200:
+            return []
+        mitad = len(texto) // 2
+        corte = texto.rfind("[[Página", 0, mitad + len(texto) // 4)
+        if corte <= len(texto) // 4:
+            corte = texto.rfind("\n", 0, mitad) if texto.rfind("\n", 0, mitad) > len(texto) // 4 else mitad
+        a, b = texto[:corte], texto[corte:]
+        if not b.lstrip().startswith("[[Página"):
+            previa = re.findall(r"\[\[Página \d+\]\]", a)
+            if previa:
+                b = previa[-1] + "\n" + b         # que la segunda mitad sepa en qué página está
+        return self._extraer(prov, a, nivel + 1) + self._extraer(prov, b, nivel + 1)
+
     def _comprobar(self):
         if self._cancelar:
             raise Cancelado()
@@ -257,12 +373,7 @@ class Caso:
         for k, (d, texto, desde) in enumerate(trozos, 1):
             self._comprobar()
             self._paso(0.15 + 0.7 * (k - 1) / max(1, len(trozos)), "Sacando los hechos: parte %d de %d…" % (k, len(trozos)))
-            mensajes = [{"role": "system", "content": PROMPT_HECHOS}, {"role": "user", "content": 'TEXTO:\n"""\n' + texto + '\n"""'}]
-            try:
-                r = prov.estructurado(self.modelo, mensajes, ESQUEMA_HECHOS)
-            except Exception:  # noqa
-                continue
-            for h in (r.get("hechos") or [] if isinstance(r, dict) else []):
+            for h in self._extraer(prov, texto):
                 txt = limpiar(str(h.get("hecho", "")).strip(), self.mapa)
                 if len(txt) < 12:
                     continue
@@ -273,10 +384,13 @@ class Caso:
         # fuera los repetidos (el mismo hecho contado en dos documentos)
         unicos = []
         for h in hechos:
-            if any(u["fecha"] == h["fecha"] and _parecidos(u["hecho"], h["hecho"]) for u in unicos):
+            if any((u["fecha"] == h["fecha"] or not u["fecha"] or not h["fecha"]) and _parecidos(u["hecho"], h["hecho"],
+                   0.6 if u["fecha"] == h["fecha"] else 0.85) for u in unicos):
                 continue
             unicos.append(h)
         unicos.sort(key=lambda h: (_clave_fecha(h["fecha"]), h["doc"], h["pagina"]))
+        for h in unicos:
+            h["comprobar"] = cifras_sin_respaldo(h["hecho"], docs[h["doc"] - 1]["paginas"], h["pagina"])
         if not unicos:
             raise RuntimeError("No he encontrado hechos en los documentos. ¿Se pueden leer (no están protegidos ni en blanco)?")
 
@@ -293,7 +407,7 @@ class Caso:
         try:
             r = prov.estructurado(self.modelo, [{"role": "system", "content": PROMPT_RESUMEN},
                                                 {"role": "user", "content": "HECHOS:\n" + lista}],
-                                  ESQUEMA_RESUMEN, opciones={"num_ctx": 16384})
+                                  ESQUEMA_RESUMEN, opciones={"num_ctx": 16384, "num_predict": SALIDA_RESUMEN})
             resumen = limpiar(str(r.get("resumen", "")), self.mapa)
             cuestiones = [limpiar(str(c), self.mapa) for c in (r.get("cuestiones") or []) if str(c).strip()][:8]
         except Exception:  # noqa  (sin resumen, el informe sigue sirviendo)
@@ -315,7 +429,10 @@ class Caso:
             for h in unicos:
                 h["hecho"] = limpiar(h["hecho"], extra)
 
+        en_hechos = {_norm_cifra(x) for h in unicos for x in RX_IMPORTE.findall(h["hecho"])}
+        resumen_comprobar = sorted({x for x in RX_IMPORTE.findall(resumen) if _norm_cifra(x) not in en_hechos})
         caso = {
+            "resumen_comprobar": resumen_comprobar,
             "fecha": time.strftime("%d/%m/%Y %H:%M"), "version": VERSION, "modelo": self.modelo,
             "documentos": [{"n": d["n"], "tipo": _tipo_doc(d["ext"]), "paginas": len(d["paginas"]), "nombre": d["nombre"], "id": d["id"]} for d in docs],
             "resumen": resumen, "cuestiones": cuestiones, "hechos": unicos,
@@ -350,8 +467,32 @@ def _tipo_doc(ext):
             ".pptx": "PowerPoint", ".eml": "Correo", ".msg": "Correo", ".zip": "Chat", ".txt": "Texto"}.get(ext, "Imagen" if ext in formatos.IMAGENES else "Documento")
 
 
+RX_IMPORTE = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?![\d,])")
+
+
+RX_CIFRA_OCR = re.compile(r"(?<![\d.,])\d{1,3}(?:[. ]?\d{3})*[.,] ?\d{2}(?!\d)")
+
+
+def _norm_cifra(x):
+    """Solo las cifras: el OCR escribe «8.188,43», «8188,43», «8.188.43» o «8 188, 43»."""
+    return re.sub(r"\D", "", x)
+
+
+def cifras_sin_respaldo(hecho, paginas, pagina):
+    """Importes del hecho que no aparecen en el documento original (el modelo puede copiar mal una cifra de
+    un escaneado). Se comparan solo las cifras de cada importe con las de todos los importes del documento citado."""
+    cifras = RX_IMPORTE.findall(hecho)
+    if not cifras or not paginas:
+        return []
+    en_doc = {_norm_cifra(x) for x in RX_CIFRA_OCR.findall(" ".join(paginas))}
+    return [x for x in dict.fromkeys(cifras) if _norm_cifra(x) not in en_doc]
+
+
 def fuente(h):
-    return "Doc. %d · pág. %d" % (h["doc"], h["pagina"])
+    base = "Doc. %d · pág. %d" % (h["doc"], h["pagina"])
+    if h.get("comprobar"):
+        base += " · comprobar " + ", ".join(h["comprobar"])
+    return base
 
 
 # ------------------------------------------------------------------ salidas
@@ -359,7 +500,8 @@ def fuente(h):
 AVISO = ("Caso sintético elaborado en local por Seudónimo a partir de los documentos del expediente. Conserva las fechas, "
          "importes, datos médicos y demás hechos necesarios para trabajar el caso y omite los datos que permitirían "
          "identificar a las personas. Revíselo antes de usarlo: lo ha redactado un modelo de IA y cada hecho indica de qué "
-         "documento y página procede.")
+         "documento y página procede. Si un hecho dice «comprobar», alguna de sus cifras no aparece tal cual en el original: "
+         "compruébela antes de usarla.")
 
 
 def secciones(caso):
@@ -378,7 +520,10 @@ def como_texto(caso):
     """El caso en texto plano, para copiarlo y pegarlo en otra IA."""
     l = ["CASO SINTÉTICO", "", AVISO, ""]
     if caso["resumen"]:
-        l += ["RESUMEN DEL CASO", caso["resumen"], ""]
+        l += ["RESUMEN DEL CASO", caso["resumen"]]
+        if caso.get("resumen_comprobar"):
+            l.append("Cifras del resumen que no están en ningún hecho (compruébelas): " + ", ".join(caso["resumen_comprobar"]))
+        l.append("")
     for titulo, hechos in secciones(caso):
         l.append(titulo.upper())
         for h in hechos:
@@ -422,6 +567,8 @@ def escribir_pdf(caso, ruta):
         h.append(Paragraph("Resumen del caso", h2))
         for par in [p for p in caso["resumen"].split("\n") if p.strip()]:
             h += [Paragraph(e(par), base), Spacer(1, 4)]
+        if caso.get("resumen_comprobar"):
+            h.append(Paragraph(e("Cifras del resumen que no están en ningún hecho (compruébelas): " + ", ".join(caso["resumen_comprobar"])), sub))
     for titulo, hechos in secciones(caso):
         h.append(Paragraph(e(titulo), h2))
         filas = [[Paragraph(e(x["fecha"] or "—"), celda_f), Paragraph(e(x["hecho"]), celda), Paragraph(e(fuente(x)), celda_g)] for x in hechos]
@@ -498,6 +645,8 @@ def escribir_docx(caso, ruta):
     if caso["resumen"]:
         cuerpo.append(par(run("Resumen del caso"), "Heading1"))
         cuerpo += [par(run(p)) for p in caso["resumen"].split("\n") if p.strip()]
+        if caso.get("resumen_comprobar"):
+            cuerpo.append(par(run("Cifras del resumen que no están en ningún hecho (compruébelas): " + ", ".join(caso["resumen_comprobar"]), color="A8341E", tam=17, cursiva=True)))
     for titulo, hechos in secciones(caso):
         cuerpo.append(par(run(titulo), "Heading1"))
         cuerpo.append(tabla([[(h["fecha"] or "—", True, None, 19), (h["hecho"], False, None, 19), (fuente(h), False, "78716C", 15)] for h in hechos]))
