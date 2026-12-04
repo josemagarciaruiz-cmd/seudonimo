@@ -57,10 +57,11 @@ ESQUEMAS = [
             "archivo": {"type": "string", "description": "Documento por el que pregunta; vacío si pregunta por todos"}}}}},
     {"type": "function", "function": {
         "name": "guardar_copia",
-        "description": "Cuando el usuario pide guardar o copiar documentos seudonimizados en otra carpeta («guárdalo en el Escritorio», «cópialos a Descargas»). Prepara un plan que el usuario confirma; los originales no se tocan.",
+        "description": "Cuando el usuario pide guardar o copiar documentos seudonimizados en otra carpeta («guárdalo en el Escritorio», «cópialos a Descargas»), también en una carpeta NUEVA que haya que crear («guárdalo en una carpeta nueva que se llame Despido López, en el Escritorio»). Prepara un plan que el usuario confirma; los originales no se tocan.",
         "parameters": {"type": "object", "properties": {
             "archivo": {"type": "string", "description": "Documento a copiar; vacío para todos los del expediente"},
-            "carpeta": {"type": "string", "description": "Escritorio, Documentos, Descargas o la ruta completa de una carpeta"}},
+            "carpeta": {"type": "string", "description": "Escritorio, Documentos, Descargas o la ruta completa de una carpeta que ya existe"},
+            "nueva": {"type": "string", "description": "Solo si el usuario pide crear una carpeta: su nombre (por ejemplo «Despido López»), que se creará dentro de «carpeta»"}},
             "required": ["carpeta"]}}},
     {"type": "function", "function": {
         "name": "tapar",
@@ -87,6 +88,18 @@ ESQUEMAS = [
 
 NOMBRES = {e["function"]["name"] for e in ESQUEMAS}
 CONFIRMACION = {"seudonimizar", "tapar", "guardar_copia", "donde_esta"}
+PROHIBIDOS_CARPETA = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+RESERVADOS = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+
+
+def nombre_de_carpeta(texto):
+    """Nombre de carpeta válido en Mac y en Windows, o "" si no sirve: sin barras ni signos prohibidos,
+    sin «..», sin espacios ni puntos al final y sin nombres reservados de Windows."""
+    n = PROHIBIDOS_CARPETA.sub(" ", (texto or "").strip().strip("«»\"'"))
+    n = re.sub(r"\s+", " ", n).strip().rstrip(". ")
+    if not n or n in (".", "..") or n.upper() in RESERVADOS or len(n) > 120:
+        return ""
+    return n
 
 
 class ErrorHerramienta(Exception):
@@ -237,8 +250,17 @@ def ejecutar(nombre, args, ctx):
         destino = ctx["destino"](args.get("carpeta"))
         if not destino:
             raise ErrorHerramienta("No encuentro la carpeta «%s» en este ordenador. Di Escritorio, Documentos, Descargas o la ruta completa." % (args.get("carpeta") or ""))
-        return {"plan": True, "accion": "guardar", "documentos": docs, "destino": destino,
-                "mensaje": "Plan preparado: copiar %d documento(s) a %s. El usuario debe confirmarlo en la aplicación." % (len(docs), destino)}
+        nueva = (args.get("nueva") or "").strip()
+        crear = False
+        if nueva:
+            nombre_ok = nombre_de_carpeta(nueva)
+            if not nombre_ok:
+                raise ErrorHerramienta("«%s» no sirve como nombre de carpeta. Dime otro nombre." % nueva)
+            destino = os.path.join(destino, nombre_ok)
+            crear = not os.path.isdir(destino)
+        return {"plan": True, "accion": "guardar", "documentos": docs, "destino": destino, "crear": crear,
+                "mensaje": "Plan preparado: %scopiar %d documento(s) a %s. El usuario debe confirmarlo en la aplicación." %
+                           ("crear la carpeta y " if crear else "", len(docs), destino)}
 
     if nombre == "tapar":
         a = _resolver(admitidos, args.get("archivo"))

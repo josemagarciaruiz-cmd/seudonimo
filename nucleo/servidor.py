@@ -1329,6 +1329,15 @@ def guardar_en():
     """Copia resultados (copias seudonimizadas o certificados) a una carpeta que elige el usuario."""
     d = _json()
     destino = _destino(d.get("destino"))
+    if not destino and d.get("crear"):
+        pedida = os.path.abspath(os.path.expanduser(d.get("destino") or ""))
+        padre, nombre = os.path.dirname(pedida), os.path.basename(pedida)
+        if os.path.isdir(padre) and herramientas.nombre_de_carpeta(nombre) == nombre:
+            try:
+                os.makedirs(pedida, exist_ok=True)
+                destino = pedida
+            except OSError as e:
+                return jsonify(error="No se ha podido crear la carpeta: %s" % e.strerror), 400
     if not destino:
         return jsonify(error="No encuentro esa carpeta en este ordenador."), 400
     hechos = []

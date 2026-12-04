@@ -62,9 +62,9 @@ async function api(metodo, ruta, cuerpo) {
 
 async function elegir(tipo) {
   if (T && T.dialog) {
-    if (tipo === "carpeta") return [].concat((await T.dialog.open({ directory: true, multiple: true, title: "Elige las carpetas" })) || []);
+    if (tipo === "carpeta") return [].concat((await T.dialog.open({ directory: true, multiple: true, canCreateDirectories: true, title: "Elige las carpetas" })) || []);
     if (tipo === "archivos") return [].concat((await T.dialog.open({ multiple: true, title: "Elige los archivos" })) || []);
-    if (tipo === "carpeta_salida") return [].concat((await T.dialog.open({ directory: true, title: "Carpeta de resultados" })) || []);
+    if (tipo === "carpeta_salida") return [].concat((await T.dialog.open({ directory: true, canCreateDirectories: true, title: "Carpeta de resultados (puedes crear una nueva)" })) || []);
     if (tipo === "guardar") return [].concat((await T.dialog.save({ title: "Guardar la tabla de correspondencias", defaultPath: "Tabla de correspondencias.csv" })) || []);
   }
   const r = await api("POST", "/api/sistema/elegir", { tipo: tipo === "carpeta_salida" ? "carpeta" : tipo });
@@ -501,7 +501,7 @@ function nodoGuardar(plan, mid, datos) {
   const d = document.createElement("div");
   d.className = "plan";
   const n = plan.documentos.length;
-  const titulo = `Guardar ${n === 1 ? "una copia" : n + " copias"} en ${plan.destino}`;
+  const titulo = `Guardar ${n === 1 ? "una copia" : n + " copias"} en ${plan.crear && !plan.estado ? "una carpeta nueva: " : ""}${plan.destino}`;
   if (plan.estado) {
     d.classList.add("cerrado");
     d.innerHTML = `<h4>${esc(titulo)}</h4><p class="resultado">${plan.estado === "confirmado" ? "Hecho: guardadas en esa carpeta. Las copias del expediente siguen también donde estaban." : "Descartado."}</p>
@@ -510,11 +510,11 @@ function nodoGuardar(plan, mid, datos) {
   }
   d.innerHTML = `<h4>${esc(titulo)}</h4>
     <ul class="plan-archivos">${plan.documentos.map((x) => `<li>${esc(x.nombre)}</li>`).join("")}</ul>
-    <p class="nota">Se guarda la copia seudonimizada; si ya hay un archivo con ese nombre, no se sobrescribe.</p>
+    <p class="nota">${plan.crear ? "Se crea la carpeta y se guarda dentro la copia seudonimizada." : "Se guarda la copia seudonimizada; si ya hay un archivo con ese nombre, no se sobrescribe."}</p>
     <div class="plan-acciones"><button class="boton boton-principal" data-confirmar>Guardar</button><button class="boton" data-descartar>Descartar</button></div>`;
   $("[data-confirmar]", d).onclick = async () => {
     try {
-      await api("POST", "/api/guardar_en", { rutas: plan.documentos.map((x) => x.copia), destino: plan.destino });
+      await api("POST", "/api/guardar_en", { rutas: plan.documentos.map((x) => x.copia), destino: plan.destino, crear: !!plan.crear });
       plan.estado = "confirmado";
       await guardarPlanes(mid, datos);
       d.replaceWith(nodoGuardar(plan, mid, datos));

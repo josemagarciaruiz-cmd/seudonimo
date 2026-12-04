@@ -47,6 +47,83 @@ _TESSDATA = None
 if TESSERACT and os.path.isdir(os.path.join(os.path.dirname(TESSERACT), "tessdata")):
     _TESSDATA = os.path.join(os.path.dirname(TESSERACT), "tessdata")
 
+
+# ---------------------------------------------------------------- rutas sin tildes (Windows)
+# Tesseract en Windows abre sus archivos con las funciones antiguas de Windows, que no entienden
+# las letras con tilde: con la aplicación instalada en «…\AppData\Local\Seudónimo\…» falla con
+# «Error opening data file …\Seud?nimo\…\spa.traineddata». Lo mismo pasaría con un usuario de
+# Windows llamado, por ejemplo, «Begoña». Por eso, en Windows, Tesseract solo recibe rutas ASCII.
+
+def _es_ascii(ruta):
+    try:
+        ruta.encode("ascii")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _ruta_corta(ruta):
+    """El nombre corto 8.3 de Windows («SEUDN~1»), que no lleva tildes, si el disco lo tiene activado."""
+    try:
+        import ctypes
+        n = ctypes.windll.kernel32.GetShortPathNameW(ruta, None, 0)
+        if n:
+            buf = ctypes.create_unicode_buffer(n)
+            if ctypes.windll.kernel32.GetShortPathNameW(ruta, buf, n):
+                return buf.value
+    except Exception:  # noqa  (no es Windows o la función no está disponible)
+        pass
+    return ruta
+
+
+_CARPETA_ASCII = None
+
+
+def carpeta_ascii():
+    """Una carpeta de trabajo con ruta ASCII y en la que se pueda escribir."""
+    global _CARPETA_ASCII
+    if _CARPETA_ASCII:
+        return _CARPETA_ASCII
+    candidatas = [rutas.TRABAJO]
+    if rutas.ES_WINDOWS:
+        candidatas += [os.path.join(os.environ.get(v, ""), "SeudonimoOCR") for v in ("ProgramData", "PUBLIC", "SystemDrive") if os.environ.get(v)]
+        candidatas += [r"C:\SeudonimoOCR"]
+    for c in candidatas:
+        if not _es_ascii(c):
+            corta = _ruta_corta(os.path.dirname(c)) if os.path.isdir(os.path.dirname(c)) else c
+            c = os.path.join(corta, os.path.basename(c))
+            if not _es_ascii(c):
+                continue
+        try:
+            os.makedirs(c, exist_ok=True)
+            prueba = os.path.join(c, ".escritura")
+            with open(prueba, "w") as f:
+                f.write("ok")
+            os.remove(prueba)
+            _CARPETA_ASCII = c
+            return c
+        except OSError:
+            continue
+    _CARPETA_ASCII = rutas.TRABAJO
+    return _CARPETA_ASCII
+
+
+def tessdata_ascii():
+    """La carpeta de idiomas de Tesseract con una ruta que Tesseract pueda abrir en Windows: la original si no
+    lleva tildes, su nombre corto si lo tiene, o una copia (unos 30 MB, una sola vez) en una carpeta ASCII."""
+    if not _TESSDATA or not rutas.ES_WINDOWS or _es_ascii(_TESSDATA):
+        return _TESSDATA
+    corta = _ruta_corta(_TESSDATA)
+    if _es_ascii(corta):
+        return corta
+    destino = os.path.join(carpeta_ascii(), "tessdata")
+    os.makedirs(destino, exist_ok=True)
+    for f in os.listdir(_TESSDATA):
+        o, d = os.path.join(_TESSDATA, f), os.path.join(destino, f)
+        if os.path.isfile(o) and (not os.path.exists(d) or os.path.getsize(d) != os.path.getsize(o)):
+            shutil.copyfile(o, d)
+    return destino
+
 if os.environ.get("SEUDONIMO_OCR") == "tesseract":
     _VISION = False
 MOTOR = "Vision" if _VISION else ("Tesseract" if TESSERACT else None)
@@ -125,8 +202,9 @@ def _tesseract(png_bytes, escala):
     """Dos lecturas: la normal (psm 3, que entiende columnas y párrafos) y la de texto
     disperso con detección de orientación (psm 12), que recoge lo que la primera se salta:
     casillas de formularios, recuadros girados, informes de la Seguridad Social…"""
-    os.makedirs(rutas.TRABAJO, exist_ok=True)
-    ruta = os.path.join(rutas.TRABAJO, "ocr-%s.png" % uuid.uuid4().hex[:10])
+    carpeta = carpeta_ascii() if rutas.ES_WINDOWS else rutas.TRABAJO
+    os.makedirs(carpeta, exist_ok=True)
+    ruta = os.path.join(carpeta, "ocr-%s.png" % uuid.uuid4().hex[:10])
     with open(ruta, "wb") as f:
         f.write(png_bytes)
     try:
@@ -149,7 +227,7 @@ def _tesseract(png_bytes, escala):
 def _tesseract_tsv(ruta, psm, escala):
     args = [TESSERACT, ruta, "stdout", "-l", _idiomas(), "--psm", psm]
     if _TESSDATA:
-        args += ["--tessdata-dir", _TESSDATA]
+        args += ["--tessdata-dir", tessdata_ascii()]
     args += ["tsv"]
     r = rutas.ejecutar(args, text=False, timeout=600)
     if r.returncode != 0:

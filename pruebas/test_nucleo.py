@@ -844,3 +844,26 @@ def test_caso_sintetico_profesion_femenina_y_ascendiente():
     assert s.limpiar("La persona ascendiente de primer grado por consanguinidad necesita cuidado.") == \
         "Un familiar de primer grado por consanguinidad necesita cuidado."
     assert "base reguladora solo si" in s.PROMPT_RESUMEN
+
+
+def test_ocr_windows_rutas_sin_tildes(tmp_path, monkeypatch):
+    import ocr, rutas
+    origen = tmp_path / "Seudónimo" / "recursos" / "tesseract" / "tessdata"
+    origen.mkdir(parents=True)
+    (origen / "spa.traineddata").write_bytes(b"x" * 100)
+    destino = tmp_path / "SeudonimoOCR"
+    monkeypatch.setattr(rutas, "ES_WINDOWS", True)
+    monkeypatch.setattr(ocr, "_TESSDATA", str(origen))
+    monkeypatch.setattr(ocr, "_CARPETA_ASCII", str(destino))
+    t = ocr.tessdata_ascii()
+    assert t == str(destino / "tessdata") and (destino / "tessdata" / "spa.traineddata").stat().st_size == 100
+    monkeypatch.setattr(ocr, "_TESSDATA", str(tmp_path))     # ya ASCII: se usa tal cual
+    assert ocr.tessdata_ascii() == str(tmp_path)
+
+
+def test_nombre_de_carpeta_nueva():
+    import herramientas as h
+    assert h.nombre_de_carpeta("«Despido López»") == "Despido López"
+    assert h.nombre_de_carpeta("Expedientes/2026: Pérez?") == "Expedientes 2026 Pérez"
+    assert h.nombre_de_carpeta("..") == "" and h.nombre_de_carpeta("CON") == "" and h.nombre_de_carpeta("  ") == ""
+    assert h.nombre_de_carpeta("Caso Laura. ") == "Caso Laura"

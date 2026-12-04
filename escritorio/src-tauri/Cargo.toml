@@ -1,6 +1,6 @@
 [package]
 name = "seudonimo"
-version = "0.10.3"
+version = "0.10.4"
 description = "Seudónimo"
 authors = ["José María García Ruiz"]
 license-file = "../../LICENSE.md"

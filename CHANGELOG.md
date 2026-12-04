@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.4 · 4 de diciembre de 2026
+
+- **OCR en Windows con tildes en la ruta.** En Windows, los documentos escaneados fallaban con «Error opening data file …\\Seud?nimo\\…\\spa.traineddata»: la aplicación se instala en una carpeta «Seudónimo», con tilde, y Tesseract abre sus archivos con funciones de Windows que no entienden las tildes. Ahora Tesseract solo recibe rutas sin tildes: el nombre corto de la carpeta que da Windows o, si no lo hay, una copia de los idiomas en una carpeta sin tildes (una sola vez). Cubre también a quien tenga un usuario de Windows con tilde o eñe.
+- **Crear carpetas.** Desde el chat: «guárdalas en una carpeta nueva que se llame Despido López, en Documentos»; la tarjeta dice que se creará la carpeta y Seudónimo la crea al confirmar (el nombre se limpia de signos que Windows o el Mac no admiten). En las ventanas para elegir carpeta aparece también el botón «Nueva carpeta».
+
 ## 0.10.3 · 29 de noviembre de 2026
 
 Últimos ajustes del caso sintético tras la prueba con el expediente de adaptación de jornada:
