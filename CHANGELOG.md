@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.5 · 7 de diciembre de 2026
+
+- **Actualizar en Windows sin ventanas negras.** Al pulsar «Actualizar», el guion que espera a que se cierre la aplicación abría en Windows 11 una ventana de terminal negra (titulada, por ejemplo, «find "11828"»), que parecía un error. Ahora se ejecuta oculto. Además espera también a que se cierre el motor interno de la aplicación antes de instalar (antes podía quedarse abierto y el instalador no podía sustituir sus archivos) y, si algo no se cierra en un minuto, lo cierra él.
+- Esta mejora se nota a partir de la siguiente actualización: para pasar a esta versión desde Windows, si aparece la ventana negra, se puede cerrar y, si la aplicación no se ha actualizado, instalar a mano la última versión desde la página de descarga. Los expedientes se conservan.
+
 ## 0.10.4 · 4 de diciembre de 2026
 
 - **OCR en Windows con tildes en la ruta.** En Windows, los documentos escaneados fallaban con «Error opening data file …\\Seud?nimo\\…\\spa.traineddata»: la aplicación se instala en una carpeta «Seudónimo», con tilde, y Tesseract abre sus archivos con funciones de Windows que no entienden las tildes. Ahora Tesseract solo recibe rutas sin tildes: el nombre corto de la carpeta que da Windows o, si no lo hay, una copia de los idiomas en una carpeta sin tildes (una sola vez). Cubre también a quien tenga un usuario de Windows con tilde o eñe.

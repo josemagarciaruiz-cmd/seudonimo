@@ -96,6 +96,11 @@ def _trabajo(url, version, padre):
             os.kill(padre, signal.SIGTERM)    # cierra la ventana; el servicio se apaga con ella
         except OSError:
             pass
+        if rutas.ES_WINDOWS:
+            # En Windows cerrar la ventana a la fuerza no apaga este servicio, y sus archivos (Python, OCR)
+            # quedarían en uso mientras el instalador los sustituye: se cierra él mismo.
+            time.sleep(1)
+            os._exit(0)
     except Exception as e:  # noqa
         ESTADO.update(fase="error", error="No se ha podido actualizar: %s" % str(e)[:200])
 
@@ -130,19 +135,34 @@ open "$DESTINO"
 
 
 def _instalar_windows(exe, padre):
+    """Guion que espera a que se cierren la ventana (padre) y este servicio, instala en silencio y reabre.
+    Se lanza con una consola OCULTA (CREATE_NO_WINDOW) que heredan tasklist, find y ping: con DETACHED_PROCESS
+    cada uno de ellos abría su propia ventana negra («find "11828"») en Windows 11."""
     app = _app_windows()
     guion = os.path.join(os.path.dirname(exe), "instalar.cmd")
+    servicio = os.getpid()
     with open(guion, "w", encoding="utf-8") as f:
         f.write('''@echo off
 chcp 65001 >nul
 rem Guion de actualización de Seudónimo: espera a que se cierre la aplicación e instala.
+set /a n=0
 :espera
-tasklist /FI "PID eq %d" 2>nul | find "%d" >nul && (timeout /t 1 /nobreak >nul & goto espera)
+set /a n+=1
+if %%n%% gtr 60 goto forzar
+tasklist /FI "PID eq %d" 2>nul | find "%d" >nul && (ping -n 2 127.0.0.1 >nul & goto espera)
+tasklist /FI "PID eq %d" 2>nul | find "%d" >nul && (ping -n 2 127.0.0.1 >nul & goto espera)
+goto instalar
+:forzar
+taskkill /F /PID %d >nul 2>nul
+taskkill /F /PID %d >nul 2>nul
+ping -n 3 127.0.0.1 >nul
+:instalar
 "%s" /S
 start "" "%s"
-''' % (padre, padre, exe, app))
-    flags = 0x00000008 | 0x00000200 | 0x08000000   # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
-    subprocess.Popen(["cmd", "/c", guion], creationflags=flags, close_fds=True)
+''' % (padre, padre, servicio, servicio, padre, servicio, exe, app))
+    flags = 0x00000200 | 0x08000000   # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (sin DETACHED_PROCESS)
+    subprocess.Popen(["cmd", "/c", guion], creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _cita(s):
