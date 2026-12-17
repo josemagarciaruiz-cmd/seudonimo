@@ -308,6 +308,19 @@ class Pagina:
         return res
 
 
+def palabras_de_lectura(pagina):
+    """Las palabras de la página sin el texto girado o gigante: una marca de agua en diagonal
+    («DOCUMENTO FICTICIO») o un texto vertical del margen dan cajas enormes que, en el visor,
+    tapan las palabras de verdad (el doble clic cogía la marca de agua y el rotulador no se
+    podía usar encima). Se quitan las que miden más del triple del alto habitual de la página."""
+    ws = pagina.palabras()
+    altos = sorted(w[3] - w[1] for w in ws if len(w[4]) > 1) or sorted(w[3] - w[1] for w in ws)
+    if not altos:
+        return ws
+    tope = max(3 * altos[len(altos) // 2], 20)
+    return [w for w in ws if w[3] - w[1] <= tope]
+
+
 def abrir(ruta):
     return Documento(ruta)
 

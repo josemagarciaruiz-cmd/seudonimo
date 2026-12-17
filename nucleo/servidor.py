@@ -802,7 +802,7 @@ def paginas_copia(pid, aid):
         with pdfdoc.abrir(pdf) as doc:
             tam = [[round(pg.width, 2), round(pg.height, 2)] for pg in doc]
             # la capa de texto de cada página: para seleccionar palabras encima de la imagen
-            palabras = [[[round(w[0], 1), round(w[1], 1), round(w[2], 1), round(w[3], 1), w[4]] for w in pg.palabras()][:4000] for pg in doc]
+            palabras = [[[round(w[0], 1), round(w[1], 1), round(w[2], 1), round(w[3], 1), w[4]] for w in pdfdoc.palabras_de_lectura(pg)][:4000] for pg in doc]
     except Exception as e:  # noqa
         return jsonify(error="No he podido abrir la copia: %s" % str(e)[:200]), 400
     es_pdf = pdf == c["ruta"]

@@ -324,7 +324,7 @@ def texto_en_zona(ruta, pagina, zona):
                     trozos.append(" ".join(pal))
         else:
             lineas = {}
-            for w in page.palabras():
+            for w in pdfdoc.palabras_de_lectura(page):
                 if _dentro_de_zona(Rect(*w[:4]), zona):
                     lineas.setdefault(w[6], []).append(w)
             for n in sorted(lineas):

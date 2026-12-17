@@ -554,6 +554,29 @@ def test_zona_manual_entra_en_la_tabla_de_correspondencias(tmp_path):
     assert r.anadir_zona(7, "7:e5", "12345678Z", "") == "[DNI_001]"
 
 
+def test_marca_de_agua_en_diagonal_fuera_del_visor(tmp_path):
+    """Una marca de agua girada da cajas enormes que tapaban las palabras en el visor: se quitan."""
+    from reportlab.pdfgen import canvas
+    import pdfdoc
+    ruta = str(tmp_path / "marca.pdf")
+    c = canvas.Canvas(ruta, pagesize=(595, 842))
+    c.setFont("Helvetica", 10)
+    for i in range(20):
+        c.drawString(72, 760 - 14 * i, "La persona trabajadora prestará sus servicios como camarera de pisos")
+    c.saveState()
+    c.translate(300, 420)
+    c.rotate(35)
+    c.setFont("Helvetica-Bold", 60)
+    c.drawCentredString(0, 0, "DOCUMENTO FICTICIO")
+    c.restoreState()
+    c.save()
+    with pdfdoc.abrir(ruta) as d:
+        todas = [w[4] for w in d[0].palabras()]
+        lectura = [w[4] for w in pdfdoc.palabras_de_lectura(d[0])]
+    assert "DOCUMENTO" in todas and "DOCUMENTO" not in lectura and "FICTICIO" not in lectura
+    assert lectura.count("camarera") == 20
+
+
 def test_zonas_manuales_del_proyecto():
     import trabajos
     assert trabajos.zonas_manuales({"zonas": None}) == {}
