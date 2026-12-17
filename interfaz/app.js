@@ -460,7 +460,7 @@ function filaResultado(c) {
       <button class="boton boton-chico" data-abrir="${esc(c.ruta)}">Abrir copia</button>
       ${c.id ? `<button class="boton boton-chico${c.estado === "revision" ? " aviso" : ""}" data-revisar="${c.id}" title="Ver la copia y tapar a mano lo que falte">Revisar</button>
       <button class="boton boton-chico" data-contexto="${c.id}" title="¿Se podría reconocer a la persona por la suma de datos indirectos?">Comprobar riesgo</button>` : ""}
-      <button class="boton-texto mas-doc" data-menu-copia="${esc(c.ruta)}" data-doc="${c.id || ""}" data-nombre="${esc(c.original || nombre)}" aria-haspopup="menu" title="Ver en su carpeta, guardar en otro sitio…">Carpeta ▾</button>
+      <button class="boton-texto mas-doc" data-menu-copia="${esc(c.ruta)}" data-doc="${c.id || ""}" data-nombre="${esc(c.original || nombre)}" aria-haspopup="menu" aria-label="Más opciones de la copia" title="Más: ver en su carpeta, guardar en otro sitio…">⋯</button>
     </div></div>`;
 }
 
@@ -830,7 +830,7 @@ function pintarArchivos() {
         <button class="boton boton-chico" data-abrir="${esc(c.ruta)}">Abrir copia</button>
         <button class="boton boton-chico${a.estado === "revision" ? " aviso" : ""}" data-revisar="${a.id}" title="Ver la copia y tapar a mano lo que falte">Revisar</button>
         <button class="boton boton-chico" data-contexto="${a.id}" title="¿Se podría reconocer a la persona por la suma de datos indirectos?">Comprobar riesgo</button>
-        <button class="boton-texto mas-doc" data-menu-copia="${esc(c.ruta)}" data-doc="${a.id}" data-nombre="${esc(a.rel.split(/[\\/]/).pop())}" aria-haspopup="menu" title="Ver en su carpeta, guardar en otro sitio…">Carpeta ▾</button></div>` : ""}
+        <button class="boton-texto mas-doc" data-menu-copia="${esc(c.ruta)}" data-doc="${a.id}" data-nombre="${esc(a.rel.split(/[\\/]/).pop())}" aria-haspopup="menu" aria-label="Más opciones de la copia" title="Más: ver en su carpeta, guardar en otro sitio…">⋯</button></div>` : ""}
     </div>`;
   }).join("");
   if (fuera.length) html += `<details class="plegable"><summary>${fuera.length === 1 ? "Un archivo no se puede tratar" : fuera.length + " archivos no se pueden tratar"}</summary>

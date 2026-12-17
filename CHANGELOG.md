@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.11.0 · 17 de diciembre de 2026
+
+- **Interfaz renovada.** Seudónimo estrena un aspecto más limpio y sereno, con las mismas funciones en el mismo sitio. La barra lateral tiene arriba el botón «Nuevo expediente», debajo la lista de expedientes y abajo el estado del motor y «Ajustes». El cuadro para escribir es una tarjeta con el botón de enviar redondo. Los documentos del panel llevan un icono y un punto de color según su estado, y sus acciones caben en una sola línea («Carpeta ▾» pasa a ser «⋯»). Los diálogos, menús y avisos tienen esquinas más suaves y el fondo se difumina al abrirlos. El modo oscuro se ha repasado entero. Los tachones de las páginas siguen siendo negros en los dos modos.
+
 ## 0.10.8 · 17 de diciembre de 2026
 
 - **Doble clic en una palabra.** Al hacer doble clic en una palabra del visor, a veces se colaba también la palabra anterior («Tapar «de pisos,»» al pulsar en «pisos,»), porque la selección rozaba el espacio que la separa. Ahora solo cuenta la palabra pulsada.

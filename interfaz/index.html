@@ -9,19 +9,26 @@
 <body>
 <div id="app" class="app">
 
-  <!-- Barra lateral: expedientes y conversaciones -->
+  <!-- Barra lateral: expedientes -->
   <nav class="lateral" aria-label="Expedientes">
     <div class="marca">
       <img class="sello" src="img/icono.png" alt="" aria-hidden="true">
-      <span class="marca-nombre">Seudónimo<br><button type="button" class="version" id="version" title="Versión instalada: pulsa para buscar actualizaciones">Asistente local</button></span>
+      <span class="marca-nombre">Seudónimo<br><button type="button" class="version" id="version" title="Versión instalada: pulsa para ver la licencia y buscar actualizaciones">Asistente local</button></span>
     </div>
-    <button class="boton boton-principal ancho" id="nuevo-proyecto">Nuevo expediente</button>
+    <button type="button" class="nuevo-expediente" id="nuevo-proyecto">
+      <span class="icono-circulo" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></span>
+      Nuevo expediente
+    </button>
+    <h2 class="lateral-titulo">Expedientes</h2>
     <div class="lista-proyectos" id="lista-proyectos"></div>
     <button class="cola" id="cola" hidden></button>
     <button class="actualizacion" id="actualizacion" hidden></button>
     <div class="lateral-pie">
-      <button class="boton-texto" id="ajustes" aria-haspopup="menu">Ajustes</button>
       <span class="estado-motor" id="estado-motor" title="Estado del modelo local">Comprobando…</span>
+      <button type="button" class="boton-texto boton-ajustes" id="ajustes" aria-haspopup="menu" title="Modelos, listas del despacho y actualizaciones">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M10 12.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M8.6 2.5h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.8l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.1L3.3 7.7l1.4-2.4 2 .8 1.5-.9.4-2.1Z"/></svg>
+        <span>Ajustes</span>
+      </button>
     </div>
   </nav>
 
@@ -33,7 +40,8 @@
         <span id="titulo-conversacion" class="subtitulo"></span>
       </div>
       <div class="cabecera-acciones">
-        <button class="boton-texto" id="menu-expediente" hidden aria-haspopup="menu" title="Ajustes, datos tapados y uso con otra IA">Expediente ▾</button>
+        <button class="boton-texto boton-menu" id="menu-expediente" hidden aria-haspopup="menu" title="Ajustes, datos tapados, conversaciones y uso con otra IA">Expediente
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button class="boton-texto" id="alternar-panel" aria-controls="panel" aria-expanded="true">Documentos</button>
       </div>
     </header>
@@ -45,7 +53,7 @@
 
     <form class="redactor" id="redactor" hidden>
       <div class="redactor-caja">
-        <textarea id="entrada" rows="1" placeholder="Escribe o dicta lo que necesites: «seudonimiza solo la página 6 y guárdalo en el Escritorio»"></textarea>
+        <textarea id="entrada" rows="1" placeholder="Pídele a Seudónimo lo que necesites…" title="Por ejemplo: «seudonimiza solo la página 6 y guárdalo en el Escritorio»"></textarea>
         <div class="redactor-barra">
           <button type="button" class="boton dictar" id="dictar" aria-pressed="false" title="Dictar con la voz (⌘⇧D). Se transcribe en este ordenador.">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
@@ -53,7 +61,7 @@
           </button>
           <span class="redactor-pista">Habla y vuelve a pulsar para terminar · ⌘⇧D</span>
           <span class="hueco"></span>
-          <button type="submit" class="boton boton-principal" id="enviar">Enviar</button>
+          <button type="submit" class="boton boton-principal boton-enviar" id="enviar" title="Enviar (Intro)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visualmente-oculto">Enviar</span></button>
         </div>
       </div>
       <p class="redactor-nota">Todo se procesa en este ordenador, también tu voz. Revisa los resultados antes de compartirlos.</p>
@@ -252,7 +260,7 @@
     <p class="nota">Seudónimo lee los documentos originales de este expediente y redacta un informe nuevo con los hechos del caso: fechas exactas, resoluciones, prestaciones y cuantías, datos médicos, profesión y plazos. Quita nombres, sexo, empresa, lugares y números de documento o de expediente. Todo se hace en este ordenador. Lo redacta el modelo de IA: revísalo antes de usarlo.</p>
     <div id="sintetico-cuerpo"></div>
     <div class="dialogo-pie"><span class="hueco"></span>
-      <button value="cerrar" class="boton boton-principal">Cerrar</button>
+      <button value="cerrar" class="boton">Cerrar</button>
     </div>
   </form>
 </dialog>
