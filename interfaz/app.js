@@ -1631,7 +1631,18 @@ function seleccionMesa() {
   const rango = sel.getRangeAt(0);
   const enVisor = $("#mesa-paginas").contains(rango.commonAncestorContainer) || $("#mesa-paginas").contains(sel.anchorNode);
   if (enVisor) {
-    const nodos = $$("#mesa-paginas .pal, #mesa-paginas .pal-marca").filter((n) => rango.intersectsNode(n));
+    // la selección (un doble clic, sobre todo) puede rozar solo el espacio final de la palabra de
+    // al lado: esa palabra no cuenta («Tapar «de pisos,»» al hacer doble clic en «pisos,»)
+    const soloRoza = (n) => {
+      const t = n.firstChild;
+      if (rango.startContainer === n && rango.startOffset >= n.childNodes.length) return true;
+      if (rango.endContainer === n && rango.endOffset === 0) return true;
+      if (!t || t.nodeType !== 3) return false;
+      if (rango.startContainer === t && !t.data.slice(rango.startOffset).trim()) return true;
+      if (rango.endContainer === t && !t.data.slice(0, rango.endOffset).trim()) return true;
+      return false;
+    };
+    const nodos = $$("#mesa-paginas .pal, #mesa-paginas .pal-marca").filter((n) => rango.intersectsNode(n) && !soloRoza(n));
     if (!nodos.length) return null;
     // se ve elegido exactamente lo que se va a tapar: palabras enteras
     $$("#mesa-paginas .pal.elegida").forEach((n) => n.classList.remove("elegida"));

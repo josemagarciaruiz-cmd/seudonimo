@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.10.8 · 17 de diciembre de 2026
+
+- **Doble clic en una palabra.** Al hacer doble clic en una palabra del visor, a veces se colaba también la palabra anterior («Tapar «de pisos,»» al pulsar en «pisos,»), porque la selección rozaba el espacio que la separa. Ahora solo cuenta la palabra pulsada.
+
 ## 0.10.7 · 17 de diciembre de 2026
 
 - **Tapar en documentos con marca de agua.** En los PDF con una marca de agua en diagonal (por ejemplo, «DOCUMENTO FICTICIO»), la marca ocupaba en el visor un recuadro enorme por encima del texto: al pasar por las palabras no salía la cruz del rotulador, había que empezar a arrastrar desde fuera, y el doble clic en una palabra cogía la marca de agua («Tapar «la DOCUMENTO»») y la resaltaba como un cuadro grande. Ahora el visor no tiene en cuenta el texto girado o gigante (marcas de agua, textos verticales del margen): el doble clic coge la palabra en la que se pulsa y el rotulador funciona encima de la marca de agua. Lo de debajo de una marca se sigue pudiendo tapar con el rotulador.
