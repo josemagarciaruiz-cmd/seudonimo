@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.11.1 · 17 de diciembre de 2026
+
+- **Modo claro u oscuro, a elegir.** En «Ajustes › Apariencia» se puede elegir «Claro», «Oscuro» o «Como el sistema» (lo de siempre: sigue el modo del Mac o de Windows). Se aplica al momento, también a la barra de título de la ventana, y se recuerda al volver a abrir Seudónimo. Las páginas de los documentos se siguen viendo en blanco con los tachones en negro.
+
 ## 0.11.0 · 17 de diciembre de 2026
 
 - **Interfaz renovada.** Seudónimo estrena un aspecto más limpio y sereno, con las mismas funciones en el mismo sitio. La barra lateral tiene arriba el botón «Nuevo expediente», debajo la lista de expedientes y abajo el estado del motor y «Ajustes». El cuadro para escribir es una tarjeta con el botón de enviar redondo. Los documentos del panel llevan un icono y un punto de color según su estado, y sus acciones caben en una sola línea («Carpeta ▾» pasa a ser «⋯»). Los diálogos, menús y avisos tienen esquinas más suaves y el fondo se difumina al abrirlos. El modo oscuro se ha repasado entero. Los tachones de las páginas siguen siendo negros en los dos modos.

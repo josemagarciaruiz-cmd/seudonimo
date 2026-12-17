@@ -4,6 +4,28 @@
 "use strict";
 
 const T = window.__TAURI__ || null;
+
+// ------------------------------------------------------------------ apariencia: claro, oscuro o como el sistema
+const TEMAS = { sistema: "Como el sistema", claro: "Claro", oscuro: "Oscuro" };
+function temaGuardado() {
+  try { const t = localStorage.getItem("seudonimo.tema"); return TEMAS[t] ? t : "sistema"; } catch (e) { return "sistema"; }
+}
+function aplicarTema(t) {
+  if (t === "claro") document.documentElement.dataset.theme = "light";
+  else if (t === "oscuro") document.documentElement.dataset.theme = "dark";
+  else delete document.documentElement.dataset.theme;
+  // la barra de título de la ventana sigue al mismo tema
+  try { T?.window?.getCurrentWindow?.().setTheme(t === "claro" ? "light" : t === "oscuro" ? "dark" : null)?.catch?.(() => {}); } catch (e) { /* fuera de la app de escritorio */ }
+}
+aplicarTema(temaGuardado());
+function elegirTema(t) {
+  try { if (t === "sistema") localStorage.removeItem("seudonimo.tema"); else localStorage.setItem("seudonimo.tema", t); } catch (e) { /* sin almacenamiento */ }
+  aplicarTema(t);
+}
+function menuApariencia(boton) {
+  const actual = temaGuardado();
+  abrirMenu(boton, Object.entries(TEMAS).map(([k, v]) => ({ texto: `${k === actual ? "● " : ""}${v}`, accion: () => elegirTema(k) })));
+}
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -983,6 +1005,7 @@ function menuAjustes(boton) {
     { texto: "Modelos y dictado", accion: abrirModelos },
     { texto: "Comprobar este ordenador", accion: verEquipo },
     { texto: "Listas del despacho (nunca / siempre tapar)", accion: abrirListas },
+    { texto: `Apariencia: ${TEMAS[temaGuardado()].toLowerCase()}…`, accion: () => menuApariencia(boton) },
     ...(E.proyecto ? [{ texto: "Ajustes de este expediente", accion: () => abrirDialogoProyecto(true) }] : []),
     { texto: "Buscar actualizaciones", accion: acercaDe },
   ]);
