@@ -1020,7 +1020,7 @@ function pintarRevision(el = $("#mesa-datos")) {
         return `<div class="entidad${visible ? " inactiva" : ""}" data-buscar="${esc((e.marcador + " " + etiquetaMarca(e.marcador) + " " + e.formas.join(" ")).toLowerCase())}">
         <span class="tachon${visible ? " descartado" : ""}" title="En el archivo: ${esc(e.marcador)}">${esc(etiquetaMarca(e.marcador))}</span>
         <span class="formas">${e.formas.map(esc).join(" · ")}</span>
-        ${!e.activo ? `<button class="boton-texto" data-reactivar-ent="${e.id}">Volver a tapar</button>` : (e.conservado || e.en_lista) ? `<span></span>` : `<button class="boton-texto" data-descartar-ent="${e.id}" title="No es un dato personal">Dejar a la vista</button>`}
+        ${e.zona ? `<span class="nota" title="Para destaparlo, pulsa ✕ sobre la zona en la página">tapado a mano</span>` : !e.activo ? `<button class="boton-texto" data-reactivar-ent="${e.id}">Volver a tapar</button>` : (e.conservado || e.en_lista) ? `<span></span>` : `<button class="boton-texto" data-descartar-ent="${e.id}" title="No es un dato personal">Dejar a la vista</button>`}
         <span class="meta">${e.conservado ? "a la vista por el tipo de asunto · " : ""}${e.en_lista ? "en la lista «Nunca tapar» · " : ""}${e.docs.length} documento${e.docs.length === 1 ? "" : "s"} · ${esc(e.origenes.join(", "))}${e.ambigua ? " · ambigua: revisa si es la misma persona" : ""}</span>
       </div>`; }).join("")}</div>`).join("")}</div>`;
   $("#mesa-datos-cerrar", el).onclick = () => alternarDatosMesa(false);
@@ -1466,8 +1466,10 @@ function pintarVisor() {
     + `<p class="nota ayuda-rotulador">${ayuda}</p>`
     + v.paginas.map(([w, h], i) => {
       const num = i + 1;
-      const zs = zonas.filter((z) => z.pagina === num).map((z) => `<div class="zona-manual" style="left:${(z.rect[0] / w * 100).toFixed(3)}%;top:${(z.rect[1] / h * 100).toFixed(3)}%;width:${((z.rect[2] - z.rect[0]) / w * 100).toFixed(3)}%;height:${((z.rect[3] - z.rect[1]) / h * 100).toFixed(3)}%" title="Tapado a mano"><span>Tapado a mano</span><button type="button" class="quitar-zona" data-quitar-zona="${esc(z.id)}" title="Quitar este tapado">✕</button></div>`).join("");
-      const pals = ((v.palabras || [])[i] || []).filter((p) => p[4] !== "[TAPADO]").map(([x0, y0, x1, y1, t]) => {
+      const zsPag = zonas.filter((z) => z.pagina === num);
+      const marcasZona = new Set(zsPag.map((z) => z.marcador).filter(Boolean));
+      const zs = zsPag.map((z) => `<div class="zona-manual" style="left:${(z.rect[0] / w * 100).toFixed(3)}%;top:${(z.rect[1] / h * 100).toFixed(3)}%;width:${((z.rect[2] - z.rect[0]) / w * 100).toFixed(3)}%;height:${((z.rect[3] - z.rect[1]) / h * 100).toFixed(3)}%" title="Tapado a mano${z.marcador ? ": en el archivo " + esc(z.marcador) : ""}"><span>${z.marcador ? esc(etiquetaMarca(z.marcador)) : "Tapado a mano"}</span><button type="button" class="quitar-zona" data-quitar-zona="${esc(z.id)}" title="Quitar este tapado">✕</button></div>`).join("");
+      const pals = ((v.palabras || [])[i] || []).filter((p) => p[4] !== "[TAPADO]" && !(marcasZona.has(p[4]) && zsPag.some((z) => (p[0] + p[2]) / 2 >= z.rect[0] && (p[0] + p[2]) / 2 <= z.rect[2] && (p[1] + p[3]) / 2 >= z.rect[1] && (p[1] + p[3]) / 2 <= z.rect[3]))).map(([x0, y0, x1, y1, t]) => {
         const caja = `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;width:${((x1 - x0) / w * 100).toFixed(3)}%;height:${((y1 - y0) / h * 100).toFixed(3)}%`;
         const alto = ((y1 - y0) / h * 100).toFixed(3);
         const st = `${caja};font-size:${alto}cqh`;
@@ -1742,7 +1744,8 @@ function popMarca(boton) {
   $("#mesa-pop").innerHTML = e ? `<div class="pop-titulo"><span class="tachon">${esc(etiquetaMarca(marca))}</span> <span class="nota">${esc(etq[e.tipo] || e.tipo)} · en el archivo ${esc(marca)}</span></div>
       <p class="pop-formas">${e.formas.map(esc).join(" · ")}</p>
       <p class="nota">Aparece en ${e.docs.length} documento${e.docs.length === 1 ? "" : "s"} · ${esc(e.origenes.join(", "))}</p>
-      ${e.activo ? `<button type="button" class="boton" data-descartar-ent="${e.id}"${MESA.trabajo ? " disabled" : ""}>Dejar a la vista (no es un dato personal)</button>`
+      ${e.zona ? `<p class="nota">Tapado a mano con el rotulador. Para destaparlo, pulsa ✕ sobre la zona en la página.</p>`
+        : e.activo ? `<button type="button" class="boton" data-descartar-ent="${e.id}"${MESA.trabajo ? " disabled" : ""}>Dejar a la vista (no es un dato personal)</button>`
         : `<p class="nota">Se deja a la vista.</p><button type="button" class="boton-texto" data-reactivar-ent="${e.id}">Volver a taparlo</button>`}`
     : `<div class="pop-titulo"><span class="tachon">${esc(etiquetaMarca(marca))}</span></div><p class="nota">Etiqueta de una revisión anterior.</p>`;
   situarPop(boton.getBoundingClientRect());

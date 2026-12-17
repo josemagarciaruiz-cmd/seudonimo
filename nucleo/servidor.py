@@ -600,9 +600,10 @@ def ver_registro(pid):
     except cifrado.ErrorCifrado as e:
         return jsonify(error=str(e)), 400
     return jsonify(entidades=[dict({k: e[k] for k in ("id", "marcador", "tipo", "formas", "origenes", "docs", "activo", "ambigua")},
-                                   conservado=e["tipo"] in r.conservar,
-                                   en_lista=any(motor.clave_dato(f) in registro_mod.NUNCA for f in e["formas"]))
-                              for e in r.entidades],
+                                   conservado=e["tipo"] in r.conservar and e.get("zonas") is None,
+                                   en_lista=e.get("zonas") is None and any(motor.clave_dato(f) in registro_mod.NUNCA for f in e["formas"]),
+                                   zona=e.get("zonas") is not None)
+                              for e in r.entidades if e.get("zonas") is None or e["activo"]],
                    etiquetas=motor.ETIQUETAS, resumen=r.resumen(), version=r.version)
 
 
@@ -612,6 +613,8 @@ def cambiar_entidad(pid, eid, accion):
     r = trabajos.registro(pid, p["tabla"])
     if eid >= len(r.entidades):
         abort(404)
+    if r.entidades[eid].get("zonas") is not None:
+        return jsonify(error="Está tapado a mano con el rotulador: para destaparlo, pulsa ✕ sobre la zona en la página."), 400
     if accion == "descartar":
         r.descartar(eid)
     elif accion == "reactivar":
@@ -804,6 +807,13 @@ def paginas_copia(pid, aid):
         return jsonify(error="No he podido abrir la copia: %s" % str(e)[:200]), 400
     es_pdf = pdf == c["ruta"]
     zonas = trabajos.zonas_manuales(p).get(str(aid), []) if es_pdf else []
+    if zonas:
+        # la etiqueta de cada zona tapada a mano, la misma que figura en la tabla de correspondencias
+        try:
+            marcas = _registro(p).marcadores_de_zonas(aid)
+        except cifrado.ErrorCifrado:
+            marcas = {}
+        zonas = [dict(z, marcador=marcas.get(z.get("id"))) for z in zonas]
     return jsonify(visor=True, rotulador=es_pdf, paginas=tam, palabras=palabras, zonas=zonas, version=int(os.path.getmtime(pdf)),
                    programa=None if es_pdf else oficina.programa(os.path.splitext(c["ruta"])[1].lower()))
 
@@ -1062,6 +1072,8 @@ def reidentificar(pid):
     def poner(m):
         marca = "[%s]" % (m.group(1) or m.group(2))
         e = r.por_marcador(marca)
+        if e and e.get("sin_texto"):
+            return m.group(0)                # una foto o un sello tapados a mano: no hay texto que poner
         if not e or not e["formas"]:
             desconocidos.add(marca)
             return m.group(0)

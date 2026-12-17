@@ -306,11 +306,29 @@ class TrabajoDocumento:
         if self._zonas_sembradas:
             return
         self._zonas_sembradas = True
-        for z in (self.ajustes.get("zonas") or {}).get(str(self.doc.get("id")), []):
+        aid = self.doc.get("id")
+        vigentes = []
+        for z in (self.ajustes.get("zonas") or {}).get(str(aid), []):
             try:
-                self.zonas_extra.setdefault(int(z["pagina"]) - 1, []).append((pdfdoc.Rect(*[float(v) for v in z["rect"]]), MARCA_MANUAL))
+                pagina = int(z["pagina"]) - 1
+                rect = pdfdoc.Rect(*[float(v) for v in z["rect"]])
             except (KeyError, TypeError, ValueError):
                 continue
+            marca = MARCA_MANUAL
+            if z.get("id") and self.ext == ".pdf":
+                # lo tapado a mano entra en la tabla de correspondencias con su etiqueta y lo que tapa
+                clave = "%s:%s" % (aid, z["id"])
+                vigentes.append(clave)
+                try:
+                    texto = formatos.texto_en_zona(self.ruta, pagina, rect)
+                except Exception:  # noqa  (sin texto legible: se anota la zona igualmente)
+                    traceback.print_exc()
+                    texto = ""
+                marca = self.registro.anadir_zona(
+                    aid, clave, texto, "Zona tapada a mano sin texto legible (página %d de «%s»)" % (pagina + 1, self.doc.get("nombre", "")))
+            self.zonas_extra.setdefault(pagina, []).append((rect, marca))
+        if self.ext == ".pdf":
+            self.registro.sincronizar_zonas(aid, vigentes)
 
     def _ciclos(self, ciclo0=0):
         """Transformación desde el original + verificación independiente, hasta converger."""

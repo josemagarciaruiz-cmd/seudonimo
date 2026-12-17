@@ -298,6 +298,40 @@ def necesita_ocr(page, verificar=False):
     return verificar and cobertura > 0.4
 
 
+def _dentro_de_zona(caja, zona, umbral=0.5):
+    """Una palabra está bajo la zona si al menos la mitad de su caja queda dentro."""
+    area = caja.get_area()
+    if area <= 0:
+        return zona.x0 <= caja.x0 <= zona.x1 and zona.y0 <= caja.y0 <= zona.y1
+    return (caja & zona).get_area() >= umbral * area
+
+
+def texto_en_zona(ruta, pagina, zona):
+    """Lo que hay escrito en el ORIGINAL bajo una zona tapada a mano con el rotulador (pagina desde
+    0, zona en puntos): la capa de texto o, en las páginas escaneadas, el OCR (el mismo que se usó
+    al seudonimizar). Cadena vacía si no hay texto (una foto, un sello, una firma)."""
+    trozos = []
+    with pdfdoc.abrir(ruta) as doc:
+        if not 0 <= pagina < len(doc):
+            return ""
+        page = doc[pagina]
+        if necesita_ocr(page, False):
+            if not ocr.DISPONIBLE:
+                return ""
+            for l in ocr.leer_pagina(page, (ruta, page.number)):
+                pal = [l["texto"][a:b] for caja, a, b in l["palabras"] if _dentro_de_zona(caja, zona)]
+                if pal:
+                    trozos.append(" ".join(pal))
+        else:
+            lineas = {}
+            for w in page.palabras():
+                if _dentro_de_zona(Rect(*w[:4]), zona):
+                    lineas.setdefault(w[6], []).append(w)
+            for n in sorted(lineas):
+                trozos.append(" ".join(w[4] for w in sorted(lineas[n], key=lambda w: w[0])))
+    return re.sub(r"\s+", " ", " ".join(trozos)).strip()
+
+
 def texto_paginas(paginas):
     """«la página 6», «las páginas 6 y 7», «las páginas 3, 6 y 9»."""
     p = [str(x) for x in paginas]

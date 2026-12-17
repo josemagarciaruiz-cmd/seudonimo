@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.10.6 · 17 de diciembre de 2026
+
+- **Lo tapado a mano entra en la clave.** Las zonas tapadas con el rotulador en el visor de páginas no figuraban en la tabla de correspondencias: en la copia ponían «[TAPADO]», sin etiqueta ni equivalencia. Ahora cada zona lleva su propia etiqueta y aparece en la tabla con lo que tapa en el original (por su capa de texto o, en los escaneados, por el OCR) y «Tapado a mano» como origen:
+  - si lo tapado ya era un dato detectado («María López»), la zona lleva su etiqueta ([PERSONA_001]);
+  - si es un texto nuevo, una etiqueta propia ([OTRO_001], o [DNI_001] si es un DNI, [IBAN_001] si es una cuenta…), que comparten todas las zonas con el mismo texto;
+  - si no hay texto (una foto, un sello, una firma), una entrada «Zona tapada a mano sin texto legible (página N de «documento»)».
+- Al quitar una zona con ✕, sale de la tabla. En el visor, la zona muestra su etiqueta, y en «Datos tapados» figura con la nota «tapado a mano» (se destapa con ✕ sobre la zona, no con «Dejar a la vista»).
+- Las zonas que ya estaban tapadas antes de esta versión entran en la tabla la próxima vez que se rehaga la copia de ese documento: al tapar o quitar cualquier zona en él, o al volver a seudonimizarlo.
+
 ## 0.10.5 · 7 de diciembre de 2026
 
 - **Actualizar en Windows sin ventanas negras.** Al pulsar «Actualizar», el guion que espera a que se cierre la aplicación abría en Windows 11 una ventana de terminal negra (titulada, por ejemplo, «find "11828"»), que parecía un error. Ahora se ejecuta oculto. Además espera también a que se cierre el motor interno de la aplicación antes de instalar (antes podía quedarse abierto y el instalador no podía sustituir sus archivos) y, si algo no se cierra en un minuto, lo cierra él.

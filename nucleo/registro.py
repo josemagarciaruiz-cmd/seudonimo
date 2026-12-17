@@ -15,6 +15,7 @@ Reglas de agrupación (evitar fusionar homónimos):
 Lo que el usuario descarta (un falso positivo) queda anotado y no vuelve a proponerse en las
 pasadas siguientes; así la multipasada no reintroduce lo que se revisó a mano."""
 import json
+import re
 import threading
 import time
 
@@ -38,6 +39,17 @@ def de_la_lista(texto):
     """Formas de la lista «siempre» que aparecen en el texto, listas para incorporar."""
     return [{"texto": x["texto"], "tipo": x["tipo"], "origen": "Lista del despacho"}
             for x in SIEMPRE if len(x["texto"]) >= 2 and motor.patron(x["texto"]).search(texto)]
+
+
+def _tipo_de(texto):
+    """Tipo de un dato tapado a mano: el de su forma si es inequívoca (un DNI, un IBAN, un correo),
+    o «Otro dato»."""
+    if not texto:
+        return "OTRO"
+    ents = motor.detectar_regex(texto)
+    if len(ents) == 1 and motor.clave_dato(ents[0]["texto"]) == motor.clave_dato(texto) and motor.valido(texto, ents[0]["tipo"]):
+        return ents[0]["tipo"]
+    return "OTRO"
 
 
 def _orden_natural(m):
@@ -67,6 +79,7 @@ class Registro:
         self._cerrojo = threading.RLock()
         self._indice = {}          # clave_dato(forma) -> entidad
         self.conservar = set()     # tipos que este proyecto NO tapa (plantilla del asunto)
+        self.zonas_con_dato = {}   # {id de archivo: {id de zona: marcador}}: zonas a mano que tapan un dato ya registrado
 
     # ------------------------------------------------------------ consulta
     def buscar(self, texto):
@@ -82,6 +95,8 @@ class Registro:
         """Lista plana de formas con su marcador, en el formato que usa el motor."""
         res = []
         for e in self.entidades:
+            if e.get("zonas") is not None:
+                continue  # tapado a mano con el rotulador: se tapa por su zona, no buscando el texto
             if solo_activas and (not e["activo"] or e["tipo"] in self.conservar):
                 continue
             for f in e["formas"]:
@@ -189,10 +204,95 @@ class Registro:
     def anadir_manual(self, texto, tipo, doc=None):
         return self.incorporar([{"texto": texto, "tipo": tipo, "origen": "Manual"}], doc)
 
+    # ------------------------------------------------------------ zonas tapadas a mano (rotulador)
+    def anadir_zona(self, doc, zona, texto, descripcion):
+        """Una zona tapada a mano con el rotulador entra en la tabla de correspondencias con su
+        etiqueta y lo que tapa en el original. Devuelve el marcador que se pinta en la zona.
+        - Si lo tapado ya es un dato registrado («María López»), la zona lleva su etiqueta.
+        - Si no, se crea una entrada propia (tipo según la forma del dato, o «Otro dato») que solo
+          se tapa por su zona: no se busca ese texto en el resto de los documentos.
+        - Si no hay texto (una foto, un sello, una firma), la entrada lleva la descripción de la zona.
+        zona: clave única «id de archivo:id de zona». Las zonas con el mismo texto comparten etiqueta."""
+        t = re.sub(r"\s+", " ", texto or "").strip()
+        zid = zona.split(":", 1)[-1]
+        with self._cerrojo:
+            if t:
+                ya = self._indice.get(motor.clave_dato(t))
+                if ya and ya["activo"] and ya["tipo"] not in self.conservar:
+                    if doc is not None and doc not in ya["docs"]:
+                        ya["docs"].append(doc)
+                    self.zonas_con_dato.setdefault(str(doc), {})[zid] = ya["marcador"]
+                    self._soltar_zona(zona)
+                    return ya["marcador"]
+            self.zonas_con_dato.get(str(doc), {}).pop(zid, None)
+            k = motor.clave_dato(t) if t else None
+            destino = None
+            for e in self.entidades:
+                if e.get("zonas") is None:
+                    continue
+                if (t and not e.get("sin_texto") and motor.clave_dato(e["formas"][0]) == k) or \
+                        (not t and e.get("sin_texto") and zona in e["zonas"]):
+                    destino = e
+                    break
+            self._soltar_zona(zona, salvo=destino)
+            if destino is None:
+                tipo = _tipo_de(t)
+                destino = {"id": len(self.entidades), "marcador": self._nuevo_marcador(tipo), "tipo": tipo,
+                           "formas": [t or descripcion], "origenes": ["Tapado a mano"], "docs": [],
+                           "activo": True, "ambigua": False, "alta": time.time(), "zonas": [], "sin_texto": not t}
+                self.entidades.append(destino)
+                self.version += 1
+            if zona not in destino["zonas"]:
+                destino["zonas"].append(zona)
+                self.version += 1
+            if not destino["activo"]:
+                destino["activo"] = True
+                self.version += 1
+            if doc is not None and doc not in destino["docs"]:
+                destino["docs"].append(doc)
+            return destino["marcador"]
+
+    def _soltar_zona(self, zona, salvo=None):
+        """La zona deja de pertenecer a las entradas tapadas a mano (salvo a «salvo»). Una entrada
+        que se queda sin zonas deja de figurar en la tabla."""
+        for e in self.entidades:
+            if e is salvo or e.get("zonas") is None or zona not in e["zonas"]:
+                continue
+            e["zonas"].remove(zona)
+            if not e["zonas"]:
+                e["activo"] = False
+            self.version += 1
+
+    def sincronizar_zonas(self, doc, vigentes):
+        """Olvida las zonas de este documento que ya no existen (el profesional pulsó ✕)."""
+        prefijo = "%s:" % doc
+        vigentes = set(vigentes)
+        with self._cerrojo:
+            for e in self.entidades:
+                for z in list(e.get("zonas") or []):
+                    if z.startswith(prefijo) and z not in vigentes:
+                        self._soltar_zona(z)
+            ids = {v.split(":", 1)[-1] for v in vigentes}
+            con_dato = self.zonas_con_dato.get(str(doc), {})
+            for zid in [z for z in con_dato if z not in ids]:
+                del con_dato[zid]
+
+    def marcadores_de_zonas(self, doc):
+        """{id de zona: marcador} de las zonas tapadas a mano en un documento (para el visor)."""
+        prefijo = "%s:" % doc
+        res = dict(self.zonas_con_dato.get(str(doc), {}))
+        for e in self.entidades:
+            if e.get("zonas") is not None and e["activo"]:
+                for z in e["zonas"]:
+                    if z.startswith(prefijo):
+                        res[z[len(prefijo):]] = e["marcador"]
+        return res
+
     # ------------------------------------------------------------ persistencia (siempre cifrada)
     def a_bytes(self):
         return json.dumps({"entidades": self.entidades, "contadores": self.contadores,
-                           "descartados": sorted(self.descartados), "version": self.version},
+                           "descartados": sorted(self.descartados), "version": self.version,
+                           "zonas_con_dato": self.zonas_con_dato},
                           ensure_ascii=False).encode("utf-8")
 
     @classmethod
@@ -203,7 +303,10 @@ class Registro:
         r.contadores = d.get("contadores", {})
         r.descartados = set(d.get("descartados", []))
         r.version = d.get("version", 0)
+        r.zonas_con_dato = d.get("zonas_con_dato") or {}
         for e in r.entidades:
+            if e.get("zonas") is not None:
+                continue  # lo tapado a mano con el rotulador no se busca como texto
             for f in e["formas"]:
                 r._indice[motor.clave_dato(f)] = e
         return r

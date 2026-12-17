@@ -507,6 +507,53 @@ def test_zona_manual_del_rotulador_se_tapa_en_la_copia(tmp_path):
         assert len(d) == 1 and d[0].renderizar(50).size[0] > 0
 
 
+def test_zona_manual_entra_en_la_tabla_de_correspondencias(tmp_path):
+    """Lo tapado a mano con el rotulador figura en la tabla con su etiqueta y lo que tapa; la copia
+    lleva esa misma etiqueta en la zona; al quitar la zona deja de figurar."""
+    import formatos
+    from reportlab.pdfgen import canvas
+    import multipasada
+    import registro as registro_mod
+    ruta = str(tmp_path / "doc.pdf")
+    c = canvas.Canvas(ruta, pagesize=(595, 842))
+    c.drawString(72, 760, "Bodega Inventada Lanzarote")
+    c.drawString(72, 700, "Texto que se queda a la vista")
+    c.drawString(72, 640, "Mario Ficticio Prueba")
+    c.save()
+    r = registro_mod.Registro(1)
+    r.incorporar([{"texto": "Mario Ficticio Prueba", "tipo": "PERSONA"}], 7)
+    zonas = [{"id": "a1", "pagina": 1, "rect": [60, 842 - 775, 300, 842 - 750]},   # texto nuevo
+             {"id": "b2", "pagina": 1, "rect": [60, 842 - 655, 300, 842 - 630]},   # dato ya registrado
+             {"id": "c3", "pagina": 1, "rect": [400, 400, 500, 450]}]              # zona en blanco (foto, sello)
+    doc = multipasada.TrabajoDocumento({"id": 7, "ruta": ruta, "rel": "doc.pdf", "nombre": "doc.pdf"}, r,
+                                       {"zonas": {"7": zonas}}, str(tmp_path))
+    doc.ruta, doc.ext = ruta, ".pdf"
+    doc._sembrar_zonas_manuales()
+    marcas = r.marcadores_de_zonas(7)
+    assert marcas["b2"] == "[PERSONA_001]" and marcas["a1"] == "[OTRO_001]" and marcas["c3"] == "[OTRO_002]"
+    tabla = {f["marcador"]: f for f in r.tabla()}
+    assert tabla["[OTRO_001]"]["formas"] == ["Bodega Inventada Lanzarote"]
+    assert tabla["[OTRO_001]"]["detectado_por"] == ["Tapado a mano"]
+    assert "sin texto legible" in tabla["[OTRO_002]"]["formas"][0] and "página 1" in tabla["[OTRO_002]"]["formas"][0]
+    assert len(tabla) == 3
+    # se tapa por su zona: el texto no se busca en el resto de documentos
+    assert all(m["marcador"] != "[OTRO_001]" for m in r.mapa())
+    salida = str(tmp_path / "copia.pdf")
+    formatos.aplicar(ruta, salida, ".pdf", r.mapa(), {"logos": False, "extra": doc.zonas_extra})
+    texto = formatos.extraer_paginas(salida, ".pdf")[0]
+    assert "Bodega" not in texto and "[OTRO_001]" in texto and "a la vista" in texto
+    # la tabla se guarda cifrada y se recupera igual
+    r2 = registro_mod.Registro.de_bytes(r.a_bytes(), 1)
+    assert r2.marcadores_de_zonas(7) == marcas and len(r2.tabla()) == 3 and r2.buscar("Bodega Inventada Lanzarote") is None
+    # quitar la zona (✕): sale de la tabla; volver a taparla: recupera su etiqueta
+    r.sincronizar_zonas(7, ["7:b2", "7:c3"])
+    assert "[OTRO_001]" not in {f["marcador"] for f in r.tabla()} and "a1" not in r.marcadores_de_zonas(7)
+    assert r.anadir_zona(7, "7:a1", "Bodega Inventada Lanzarote", "") == "[OTRO_001]"
+    # dos zonas con el mismo texto comparten etiqueta; la forma del dato da el tipo
+    assert r.anadir_zona(7, "7:d4", "Bodega  Inventada Lanzarote", "") == "[OTRO_001]"
+    assert r.anadir_zona(7, "7:e5", "12345678Z", "") == "[DNI_001]"
+
+
 def test_zonas_manuales_del_proyecto():
     import trabajos
     assert trabajos.zonas_manuales({"zonas": None}) == {}
