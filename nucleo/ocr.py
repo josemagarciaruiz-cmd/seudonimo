@@ -70,7 +70,7 @@ def _ruta_corta(ruta):
         if n:
             buf = ctypes.create_unicode_buffer(n)
             if ctypes.windll.kernel32.GetShortPathNameW(ruta, buf, n):
-                return buf.value
+                return rutas.sin_prefijo_largo(buf.value)
     except Exception:  # noqa  (no es Windows o la función no está disponible)
         pass
     return ruta
@@ -108,14 +108,21 @@ def carpeta_ascii():
     return _CARPETA_ASCII
 
 
+_TESSDATA_COPIA = False   # se pasa a True si Tesseract no ha podido abrir la carpeta original
+
+
 def tessdata_ascii():
     """La carpeta de idiomas de Tesseract con una ruta que Tesseract pueda abrir en Windows: la original si no
     lleva tildes, su nombre corto si lo tiene, o una copia (unos 30 MB, una sola vez) en una carpeta ASCII."""
-    if not _TESSDATA or not rutas.ES_WINDOWS or _es_ascii(_TESSDATA):
+    if not _TESSDATA or not rutas.ES_WINDOWS:
         return _TESSDATA
-    corta = _ruta_corta(_TESSDATA)
-    if _es_ascii(corta):
-        return corta
+    original = rutas.sin_prefijo_largo(_TESSDATA)
+    if not _TESSDATA_COPIA:
+        if _es_ascii(original):
+            return original
+        corta = _ruta_corta(original)
+        if _es_ascii(corta):
+            return corta
     destino = os.path.join(carpeta_ascii(), "tessdata")
     os.makedirs(destino, exist_ok=True)
     for f in os.listdir(_TESSDATA):
@@ -225,11 +232,20 @@ def _tesseract(png_bytes, escala):
 
 
 def _tesseract_tsv(ruta, psm, escala):
-    args = [TESSERACT, ruta, "stdout", "-l", _idiomas(), "--psm", psm]
-    if _TESSDATA:
-        args += ["--tessdata-dir", tessdata_ascii()]
-    args += ["tsv"]
-    r = rutas.ejecutar(args, text=False, timeout=600)
+    global _TESSDATA_COPIA
+
+    def lanzar():
+        args = [TESSERACT, ruta, "stdout", "-l", _idiomas(), "--psm", psm]
+        if _TESSDATA:
+            args += ["--tessdata-dir", tessdata_ascii()]
+        return rutas.ejecutar(args + ["tsv"], text=False, timeout=600)
+
+    r = lanzar()
+    if (r.returncode != 0 and rutas.ES_WINDOWS and _TESSDATA and not _TESSDATA_COPIA
+            and b"Error opening data file" in (r.stderr or b"")):
+        # Tesseract no abre la carpeta de idiomas (ruta rara del equipo): se copian a una carpeta sencilla y se repite
+        _TESSDATA_COPIA = True
+        r = lanzar()
     if r.returncode != 0:
         raise RuntimeError("El OCR ha fallado: %s" % (r.stderr or b"").decode("utf-8", "replace")[:300])
     salida = r.stdout.decode("utf-8", "replace")

@@ -39,8 +39,23 @@ BASE_DATOS = os.path.join(DATOS, "seudonimo.sqlite3")
 REGISTRO = os.path.join(DATOS, "registro.log")    # sin texto de documentos: solo eventos técnicos
 SALIDAS = os.environ.get("SEUDONIMO_SALIDAS") or os.path.join(os.path.expanduser("~"), "Seudónimo")
 
+
+def sin_prefijo_largo(ruta, windows=ES_WINDOWS):
+    r"""Quita el prefijo de ruta larga de Windows («\\?\C:\…», «\\?\UNC\servidor\…»).
+    La ventana de la aplicación da así la carpeta de los recursos, y con ese prefijo Windows no admite «/»
+    como separador: Tesseract, que añade «/spa.traineddata» a la carpeta de idiomas, no encontraba el
+    archivo («Error opening data file \\?\C:\…\tessdata/spa.traineddata»)."""
+    if not ruta or not windows:
+        return ruta
+    if ruta.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + ruta[8:]
+    if ruta.startswith("\\\\?\\") or ruta.startswith("\\\\.\\"):
+        return ruta[4:]
+    return ruta
+
+
 # Programas incluidos en el instalador (Windows: Tesseract; Mac: nada extra)
-RAIZ = os.environ.get("SEUDONIMO_RAIZ") or os.path.dirname(APP)
+RAIZ = sin_prefijo_largo(os.environ.get("SEUDONIMO_RAIZ") or os.path.dirname(APP))
 TESSERACT_INCLUIDO = os.path.join(RAIZ, "tesseract", "tesseract.exe" if ES_WINDOWS else "tesseract")
 
 SIN_VENTANA = 0x08000000 if ES_WINDOWS else 0  # que ningún auxiliar abra una consola en Windows

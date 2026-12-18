@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.11.2 · 18 de diciembre de 2026
+
+- **OCR en Windows.** En algunos equipos con Windows, al seudonimizar un documento escaneado salía «El OCR ha fallado: Error opening data file …\tessdata/spa.traineddata». La ventana pasaba la carpeta del programa en un formato de ruta larga («\\?\C:\…») que Tesseract no sabe abrir. Ahora se le pasa una ruta normal y, si aun así no puede abrir sus idiomas, Seudónimo los copia a una carpeta sencilla y lo vuelve a intentar solo.
+- **Cuando el modelo se cae.** Si el proceso del modelo de Ollama se cierra de golpe a mitad de un trabajo (casi siempre por falta de memoria), Seudónimo espera unos segundos y lo reintenta una vez pidiendo menos memoria. Si vuelve a pasar, explica qué hacer en lugar de enseñar el error técnico («error reading llama-server response…»).
+
 ## 0.11.1 · 17 de diciembre de 2026
 
 - **Modo claro u oscuro, a elegir.** En «Ajustes › Apariencia» se puede elegir «Claro», «Oscuro» o «Como el sistema» (lo de siempre: sigue el modo del Mac o de Windows). Se aplica al momento, también a la barra de título de la ventana, y se recuerda al volver a abrir Seudónimo. Las páginas de los documentos se siguen viendo en blanco con los tachones en negro.

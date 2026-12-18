@@ -3,6 +3,7 @@
 
 Solo se conecta a 127.0.0.1: los documentos nunca salen del ordenador."""
 import json
+import time
 import re
 import os
 import threading
@@ -14,6 +15,33 @@ from .base import ErrorProveedor, ProveedorModelos, json_de_texto
 URL = os.environ.get("SEUDONIMO_OLLAMA", "http://127.0.0.1:11434")
 CONTEXTO = 8192          # hipótesis inicial del plan (4.096–8.192 tokens); ajustable por modelo
 MANTENER = "15m"          # el modelo sigue cargado durante el lote
+
+
+# Ollama ejecuta el modelo en un proceso aparte (llama-server / runner). Si ese proceso se cae a mitad de una
+# respuesta —casi siempre por falta de memoria—, Ollama devuelve un error 500 con estos textos.
+_CAIDA = ("llama-server", "llama runner", "runner process", "forcibly closed", "forzado la interrupci",
+          "wsarecv", "connection reset", "exit status", "unexpected eof")
+CONTEXTO_REINTENTO = 4096
+
+
+def _es_caida(texto):
+    t = (texto or "").lower()
+    return any(c in t for c in _CAIDA)
+
+
+def _detalle(texto):
+    try:
+        return json.loads(texto).get("error") or texto
+    except Exception:
+        return texto
+
+
+def error_caida(texto):
+    return ErrorProveedor(
+        "El modelo se ha cerrado de golpe mientras trabajaba. Casi siempre es porque al ordenador le falta "
+        "memoria en ese momento. Cierra los programas que no uses (el navegador con muchas pestañas, Outlook, "
+        "Teams…) y vuelve a intentarlo. Si sigue pasando, reinicia el ordenador o elige un modelo más pequeño "
+        "en «Ajustes › Modelos y dictado». (Detalle técnico: %s)" % str(_detalle(texto))[:160])
 
 
 class Ollama(ProveedorModelos):
@@ -88,8 +116,18 @@ class Ollama(ProveedorModelos):
             if r.status_code == 400 and "think" in r.text.lower():
                 cuerpo.pop("think", None)
                 r = requests.post(self.url + "/api/chat", json=cuerpo, stream=flujo, timeout=(10, 1800))
+            if r.status_code >= 500 and _es_caida(r.text):
+                # el proceso del modelo se ha caído: Ollama lo vuelve a cargar en la siguiente petición.
+                # Se reintenta una vez, con menos memoria para el contexto si se había pedido más.
+                time.sleep(3)
+                op = cuerpo.setdefault("options", {})
+                if op.get("num_ctx", CONTEXTO) > CONTEXTO_REINTENTO:
+                    op["num_ctx"] = max(CONTEXTO_REINTENTO, op.get("num_ctx", CONTEXTO) // 2)
+                r = requests.post(self.url + "/api/chat", json=cuerpo, stream=flujo, timeout=(10, 1800))
+                if r.status_code >= 500 and _es_caida(r.text):
+                    raise error_caida(r.text)
             if r.status_code >= 400:
-                raise ErrorProveedor(r.text[:300])
+                raise ErrorProveedor(str(_detalle(r.text))[:300])
             return r
         except requests.exceptions.ConnectionError:
             raise ErrorProveedor("No consigo hablar con Ollama. Comprueba que está abierto.")
@@ -117,7 +155,7 @@ class Ollama(ProveedorModelos):
                     continue
                 d = json.loads(linea)
                 if d.get("error"):
-                    raise ErrorProveedor(d["error"])
+                    raise error_caida(d["error"]) if _es_caida(d["error"]) else ErrorProveedor(d["error"])
                 msg = d.get("message") or {}
                 llamadas += _llamadas(msg)
                 if msg.get("content"):

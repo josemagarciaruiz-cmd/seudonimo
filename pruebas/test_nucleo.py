@@ -937,3 +937,47 @@ def test_nombre_de_carpeta_nueva():
     assert h.nombre_de_carpeta("Expedientes/2026: Pérez?") == "Expedientes 2026 Pérez"
     assert h.nombre_de_carpeta("..") == "" and h.nombre_de_carpeta("CON") == "" and h.nombre_de_carpeta("  ") == ""
     assert h.nombre_de_carpeta("Caso Laura. ") == "Caso Laura"
+
+
+def test_rutas_largas_de_windows_sin_prefijo():
+    # la ventana de Windows da «\\?\C:\…»: con ese prefijo Tesseract no abría «…\tessdata/spa.traineddata»
+    import rutas
+    f = rutas.sin_prefijo_largo
+    assert f("\\\\?\\C:\\Users\\Ana\\AppData\\Local\\Seudónimo\\recursos", True) == "C:\\Users\\Ana\\AppData\\Local\\Seudónimo\\recursos"
+    assert f("\\\\?\\UNC\\servidor\\datos\\x", True) == "\\\\servidor\\datos\\x"
+    assert f("C:\\a\\b", True) == "C:\\a\\b"
+    assert f("\\\\?\\C:\\a", False) == "\\\\?\\C:\\a"   # en Mac no se toca
+    assert f("", True) == "" and f(None, True) is None
+
+
+def test_ollama_reintenta_si_se_cae_el_modelo(monkeypatch):
+    from proveedores import ollama as mod
+
+    class R:
+        def __init__(self, codigo, texto, datos=None):
+            self.status_code, self.text, self._d = codigo, texto, datos or {}
+
+        def json(self):
+            return self._d
+
+    caida = '{"error":"error reading llama-server response: read tcp 127.0.0.1:51233->127.0.0.1:58559: wsarecv: Se ha forzado la interrupción de una conexión existente por el host remoto."}'
+    llamadas = []
+    respuestas = [R(500, caida), R(200, "", {"message": {"content": "hola"}})]
+
+    def post(url, json=None, **kw):
+        llamadas.append(dict(json["options"]))
+        return respuestas.pop(0)
+    monkeypatch.setattr(mod.requests, "post", post)
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    o = mod.Ollama.__new__(mod.Ollama)
+    o.url, o._caps, o._cerrojo = "http://x", {"m": {"completion"}}, __import__("threading").Lock()
+    r = o.chat("m", [{"role": "user", "content": "hola"}], opciones={"num_ctx": 16384})
+    assert r["contenido"] == "hola"
+    assert len(llamadas) == 2 and llamadas[1]["num_ctx"] < llamadas[0]["num_ctx"]   # reintento con menos memoria
+
+    respuestas[:] = [R(500, caida), R(500, caida)]
+    try:
+        o.chat("m", [{"role": "user", "content": "hola"}])
+        assert False, "debía fallar"
+    except mod.ErrorProveedor as e:
+        assert "se ha cerrado de golpe" in str(e) and "{" not in str(e).split("Detalle")[0]
