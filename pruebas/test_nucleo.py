@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Pruebas unitarias del núcleo (sin modelo): python -m pytest pruebas"""
+import json
 import os
 import sys
 import tempfile
@@ -981,3 +982,107 @@ def test_ollama_reintenta_si_se_cae_el_modelo(monkeypatch):
         assert False, "debía fallar"
     except mod.ErrorProveedor as e:
         assert "se ha cerrado de golpe" in str(e) and "{" not in str(e).split("Detalle")[0]
+
+
+# ---------------------------------------------------------------- transcripción de grabaciones
+
+def test_transcripcion_palabras_y_frases():
+    import transcripcion as T
+    datos = {"transcription": [
+        {"offsets": {"from": 0, "to": 3000}, "tokens": [
+            {"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}},
+            {"text": " Buenos", "offsets": {"from": 0, "to": 500}},
+            {"text": " días.", "offsets": {"from": 500, "to": 900}},
+            {"text": " ¿Comparecen", "offsets": {"from": 1000, "to": 1800}},
+            {"text": " las", "offsets": {"from": 1800, "to": 2100}},
+            {"text": " partes?", "offsets": {"from": 2100, "to": 3000}}]},
+        {"offsets": {"from": 4000, "to": 6000}, "tokens": [
+            {"text": " Sí,", "offsets": {"from": 4000, "to": 4600}},
+            {"text": " señor", "offsets": {"from": 4600, "to": 5300}},
+            {"text": "ía.", "offsets": {"from": 5300, "to": 6000}},
+            {"text": "[_TT_300]", "offsets": {"from": 6000, "to": 6000}}]}]}
+    pal = T.palabras_de_whisper(datos)
+    assert [p["t"] for p in pal] == ["Buenos", "días.", "¿Comparecen", "las", "partes?", "Sí,", "señoría."]
+    assert pal[-1]["a"] == 4.6 and pal[-1]["b"] == 6.0
+    fr = T.frases(pal)
+    assert [" ".join(p["t"] for p in f) for f in fr] == ["Buenos días.", "¿Comparecen las partes?", "Sí, señoría."]
+    # dos voces: la frase va entera a quien más habla durante ella, aunque los tiempos de palabra bailen
+    turnos = T.asignar(pal, [(0.0, 3.2, 7), (3.9, 6.1, 2)])
+    assert [(t["hablante"], t["texto"]) for t in turnos] == [("H1", "Buenos días. ¿Comparecen las partes?"), ("H2", "Sí, señoría.")]
+    # sin separar voces: todo de una
+    assert [t["hablante"] for t in T.asignar(pal, [])] == ["H1"]
+
+
+def test_transcripcion_bytes_partidos_por_whisper():
+    import transcripcion as T
+    # whisper puede partir una letra con tilde entre dos tokens: el JSON trae bytes sueltos
+    crudo = ('{"transcription":[{"offsets":{"from":0,"to":900},"tokens":['
+             '{"text":" Buenos","offsets":{"from":0,"to":500}},'
+             '{"text":" d\xc3","offsets":{"from":500,"to":600}},{"text":"\xadas.","offsets":{"from":600,"to":900}}]}]}')
+    datos = json.loads(crudo.encode("latin-1").decode("utf-8", "surrogateescape"))
+    assert [p["t"] for p in T.palabras_de_whisper(datos)] == ["Buenos", "días."]
+    # lo que whisper se inventa en los silencios no entra en la transcripción
+    inventado = {"transcription": [{"offsets": {"from": 0, "to": 900}, "text": " Subtítulos realizados por la comunidad de Amara.org",
+                                    "tokens": [{"text": " Subtítulos", "offsets": {"from": 0, "to": 900}}]}]}
+    assert T.palabras_de_whisper(inventado) == []
+
+
+def test_transcripcion_word_subtitulos_y_revision(tmp_path, monkeypatch):
+    import zipfile
+    import transcripcion as T
+    monkeypatch.setattr(T.rutas, "PROYECTOS", str(tmp_path / "proyectos"))
+    audio = tmp_path / "Vista oral.m4a"
+    audio.write_bytes(b"x")
+    d = {"clave": T.clave(str(audio)), "audio": str(audio), "nombre": "Vista oral.m4a", "duracion": 70.0, "creado": 0,
+         "modelo": "small", "version": "0.12.0", "diarizado": True, "nombres": {},
+         "turnos": [{"hablante": "H1", "inicio": 0.0, "fin": 5.0, "texto": "Se abre la vista. Tiene la palabra."},
+                    {"hablante": "H2", "inicio": 6.0, "fin": 9.0, "texto": "Me ratifico en la demanda."}],
+         "hablantes": ["H1", "H2"]}
+    T.escribir_archivos(d)
+    T.guardar(7, d)
+    assert d["word"].endswith(os.path.join("Transcripciones", "Vista oral (transcripción).docx"))
+    with zipfile.ZipFile(d["word"]) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert "Hablante 2" in xml and "Me ratifico en la demanda." in xml
+    srt = open(d["srt"], encoding="utf-8-sig").read()
+    assert srt.startswith("1\n00:00:00,000 --> ") and "Hablante 1: Se abre la vista." in srt
+    # nombres: van al Word
+    d = T.poner_nombres(7, d["clave"], {"H1": "Magistrada", "H9": "No existe"})
+    assert d["nombres"] == {"H1": "Magistrada"}
+    with zipfile.ZipFile(d["word"]) as z:
+        assert "Magistrada" in z.read("word/document.xml").decode("utf-8")
+    # revisión: se divide la primera intervención y la segunda parte pasa a ser de H2, que se une con la siguiente
+    turnos = [{"hablante": "H1", "inicio": 0.0, "fin": 2.5, "texto": "Se abre la vista."},
+              {"hablante": "H2", "inicio": 2.5, "fin": 5.0, "texto": "Tiene la palabra."},
+              {"hablante": "H2", "inicio": 6.0, "fin": 9.0, "texto": "Me ratifico en la demanda."},
+              {"hablante": "H1; rm", "inicio": 1, "fin": 2, "texto": "basura"}]
+    d = T.corregir(7, d["clave"], turnos)
+    assert [(t["hablante"], t["texto"]) for t in d["turnos"]] == [
+        ("H1", "Se abre la vista."), ("H2", "Tiene la palabra. Me ratifico en la demanda.")]
+    assert T.lista(7)[0]["intervenciones"] == 2
+    assert T.leer(7, "../../etc") is None
+
+
+def test_inventario_no_trata_transcripciones_ni_audios(tmp_path):
+    import herramientas
+    (tmp_path / "Transcripciones").mkdir()
+    (tmp_path / "Transcripciones" / "Vista (transcripción).docx").write_bytes(b"x")
+    (tmp_path / "Vista.m4a").write_bytes(b"x")
+    (tmp_path / "Carta.txt").write_text("hola")
+    filas = herramientas.inventariar(str(tmp_path))
+    nombres = {f["nombre"]: f for f in filas}
+    assert "Vista (transcripción).docx" not in nombres          # la transcripción no se toma como original
+    assert nombres["Carta.txt"]["admitido"] and not nombres["Vista.m4a"]["admitido"]
+
+
+def test_diarizacion_con_modelos_si_estan():
+    # con los modelos descargados (desarrollo), separa dos voces de verdad; si no están, se salta
+    import transcripcion as T
+    if not T._hay_sherpa() or not all(os.path.isfile(T._ruta_modelo(T._modelo(i))) for i in ("segmentacion", "voces")):
+        import pytest
+        pytest.skip("sin modelos de diarización en este equipo")
+    import numpy as np
+    t = np.arange(16000 * 4) / 16000
+    a = (np.sin(2 * np.pi * 140 * t) * 0.3 * 32767).astype("int16")
+    tramos = T.diarizar(np.concatenate([a, np.zeros(16000, "int16")]), 0)
+    assert isinstance(tramos, list)

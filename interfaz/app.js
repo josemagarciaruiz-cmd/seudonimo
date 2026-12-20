@@ -103,6 +103,7 @@ async function iniciar() {
     return;
   }
   enlazar();
+  prepararTranscripcion();
   await refrescarSalud();
   await refrescarModelos();
   refrescarEquipo();
@@ -355,7 +356,9 @@ async function abrirProyecto(pid, conv) {
   E.conversacion = conv || (convs[0] && convs[0].id) || null;
   pintarLateral();
   pintarArchivos();
+  TRANS.lista = [];
   await refrescarOperaciones();
+  refrescarTranscripciones();
   if (E.conversacion) await abrirConversacion(E.conversacion);
   else pintarVacioProyecto();
 }
@@ -825,7 +828,8 @@ function pintarArchivos() {
   if (!p) return;
   const el = $("#panel-archivos");
   const adm = p.archivos.filter((a) => a.admitido);
-  const fuera = p.archivos.filter((a) => !a.admitido);
+  const fuera = p.archivos.filter((a) => !a.admitido && !a.audio);
+  const audios = p.archivos.filter((a) => a.audio);
   const R = E.resultados || { copias: [], carpetas: [], certificados: [] };
   const copia = Object.fromEntries((R.copias || []).map((c) => [c.id, c]));
   const vivos = Object.values(E.trabajos).filter(Boolean).filter((t) => (E.historial || []).some((h) => h.id === t.id));
@@ -838,7 +842,7 @@ function pintarArchivos() {
   if (pend.length && !activos.length) html += `<button class="boton boton-principal boton-grande ancho" data-accion="seudonimizar-pendientes">Seudonimizar ${pend.length === 1 ? "el documento pendiente" : "los " + pend.length + " documentos pendientes"}</button>`;
   html += `<div class="docs-cab"><h3>Documentos${adm.length ? ` · ${adm.length}` : ""}</h3><span class="docs-cab-botones">${adm.length && !activos.length ? `<button class="boton boton-chico" data-accion="caso-sintetico" title="Un informe con los hechos del caso y sin datos que identifiquen, para trabajarlo con una IA">Caso sintético</button>` : ""}<button class="boton boton-chico" data-accion="menu-anadir" aria-haspopup="menu">+ Añadir</button></span></div>`;
   if (!adm.length) {
-    html += `<div class="zona-soltar grande"><b>Arrastra aquí documentos o una carpeta</b><span>PDF, Word, Excel, PowerPoint, correos, imágenes… Los originales no se tocan.</span>
+    html += `<div class="zona-soltar grande"><b>Arrastra aquí documentos o una carpeta</b><span>PDF, Word, Excel, PowerPoint, correos, imágenes… y grabaciones para transcribir. Los originales no se tocan.</span>
       <div class="plan-acciones centrado"><button class="boton boton-principal" data-accion="adjuntar-carpeta">Añadir una carpeta</button><button class="boton" data-accion="adjuntar-archivos">Añadir archivos</button></div></div>`;
   }
   const orden = { revision: 0, procesando: 1, en_cola: 2, error: 3, interrumpido: 3, nuevo: 4, cancelado: 4, parcial: 5, sin_hallazgos: 6 };
@@ -855,6 +859,7 @@ function pintarArchivos() {
         <button class="boton-texto mas-doc" data-menu-copia="${esc(c.ruta)}" data-doc="${a.id}" data-nombre="${esc(a.rel.split(/[\\/]/).pop())}" aria-haspopup="menu" aria-label="Más opciones de la copia" title="Más: ver en su carpeta, guardar en otro sitio…">⋯</button></div>` : ""}
     </div>`;
   }).join("");
+  if (audios.length) html += pintarGrabaciones(audios);
   if (fuera.length) html += `<details class="plegable"><summary>${fuera.length === 1 ? "Un archivo no se puede tratar" : fuera.length + " archivos no se pueden tratar"}</summary>
     ${fuera.map((a) => `<div class="archivo"><span class="nombre">${esc(a.rel)}</span><span class="chip no_admitido">No admitido</span>${a.motivo ? `<span class="motivo">${esc(a.motivo)}</span>` : ""}</div>`).join("")}</details>`;
   // dónde están las copias
@@ -1889,6 +1894,379 @@ function copiarConArea(texto) {
   if (!ok) throw new Error("No he podido copiar al portapapeles.");
 }
 
+// ------------------------------------------------------------------ transcripción de grabaciones
+
+const TRANS = { lista: [], estado: null, sondeo: null, actual: null, sucio: false, archivo: null };
+const COLORES_VOZ = ["#94701E", "#2F5D8C", "#7A3E8E", "#2E7D5B", "#A8341E", "#5B6770", "#8C6D1F", "#1F6F8C"];
+
+function hhmmss(seg) {
+  const s = Math.round(seg || 0);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function colorVoz(h) { return COLORES_VOZ[(parseInt(String(h).slice(1), 10) - 1) % COLORES_VOZ.length] || COLORES_VOZ[0]; }
+
+function nombreVoz(d, h) { return (d.nombres || {})[h] || `Hablante ${String(h).slice(1)}`; }
+
+async function refrescarTranscripciones() {
+  clearTimeout(TRANS.sondeo);
+  if (!E.proyecto) return;
+  const pid = E.proyecto.id;
+  const antes = TRANS.estado;
+  try {
+    const r = await api("GET", `/api/proyectos/${pid}/transcripciones`);
+    if (!E.proyecto || E.proyecto.id !== pid) return;
+    TRANS.lista = r.transcripciones || [];
+    TRANS.estado = r.estado;
+  } catch (e) { return; }
+  const T = TRANS.estado || {};
+  if (antes && antes.fase === "trabajando" && T.fase !== "trabajando" && T.proyecto === pid) {
+    if (T.fase === "listo") avisoFlotante("Transcripción lista: pulsa «Abrir Word» o «Revisar» junto a la grabación.");
+    else if (T.fase === "error") alerta(T.error || "No se ha podido transcribir.", "No se ha podido transcribir");
+  }
+  pintarArchivos();
+  if (T.fase === "trabajando") TRANS.sondeo = setTimeout(refrescarTranscripciones, 1500);
+}
+
+function pintarGrabaciones(audios) {
+  const T = TRANS.estado || {};
+  const porRuta = Object.fromEntries((TRANS.lista || []).map((t) => [t.audio, t]));
+  let h = `<div class="docs-cab"><h3>Grabaciones · ${audios.length}</h3></div>`;
+  h += audios.slice().sort((a, b) => a.rel.localeCompare(b.rel)).map((a) => {
+    const t = porRuta[a.ruta];
+    const enCurso = T.fase === "trabajando" && T.audio === a.ruta;
+    const nombre = a.rel.split(/[\\/]/).pop();
+    let estado = "sin", nota = "Sin transcribir", botones = "";
+    if (enCurso) {
+      estado = "procesando";
+      nota = `${T.paso || "Transcribiendo…"} · ${Math.round((T.progreso || 0) * 100)} %`;
+      botones = `<div class="progreso ancho"><i style="width:${Math.round((T.progreso || 0) * 100)}%"></i></div>
+        <div class="botones-fila"><button class="boton-texto peligro" data-trans-cancelar="1">Cancelar</button></div>`;
+    } else if (t) {
+      estado = t.word_existe ? "sin_hallazgos" : "error";
+      const voces = t.diarizado ? `${(t.hablantes || []).length} ${(t.hablantes || []).length === 1 ? "voz" : "voces"}` : "sin separar voces";
+      nota = t.word_existe ? `Transcrita · ${hhmmss(t.duracion)} · ${voces}` : "Transcrita, pero el Word ya no está en su carpeta";
+      botones = `<div class="botones-fila">
+        ${t.word_existe ? `<button class="boton boton-chico" data-abrir="${esc(t.word)}">Abrir Word</button>` : ""}
+        <button class="boton boton-chico" data-trans-revisar="${esc(t.clave)}" title="Leer la transcripción, poner nombre a cada voz y corregir">Revisar</button>
+        ${t.word_existe ? `<button class="boton boton-chico" data-trans-seud="${esc(t.clave)}" title="Una copia del Word sin datos personales, para trabajarla con una IA">Seudonimizar</button>` : ""}
+        <button class="boton-texto mas-doc" data-menu-trans="${esc(t.clave)}" data-archivo="${a.id}" aria-haspopup="menu" aria-label="Más opciones de la transcripción" title="Más: subtítulos, ver en su carpeta, volver a transcribir…">⋯</button></div>`;
+    } else {
+      const otro = T.fase === "trabajando";
+      botones = `<div class="botones-fila"><button class="boton boton-chico${otro ? "" : " boton-principal"}" data-transcribir="${a.id}"${otro ? ` disabled title="Ya hay otra transcripción en marcha"` : ""}>Transcribir</button></div>`;
+    }
+    return `<div class="resultado-doc grabacion">
+      <span class="punto ${estado}" aria-hidden="true"></span>
+      <div class="resultado-info"><b title="${esc(a.rel)}">${esc(nombre)}</b><span class="nota">${esc(nota)}</span></div>
+      ${botones}
+    </div>`;
+  }).join("");
+  return h;
+}
+
+function menuTranscripcion(boton) {
+  const t = (TRANS.lista || []).find((x) => x.clave === boton.dataset.menuTrans);
+  if (!t) return;
+  const items = [
+    { texto: "Copiar el texto de la transcripción", accion: () => copiarTranscripcion(t.clave) },
+  ];
+  if (t.srt) items.push({ texto: "Abrir los subtítulos (.srt)", accion: () => api("POST", "/api/abrir", { ruta: t.srt }) });
+  if (t.word_existe) items.push({ texto: EN_MAC ? "Ver en el Finder" : "Ver en su carpeta", accion: () => api("POST", "/api/mostrar", { ruta: t.word }) });
+  items.push({ texto: "Volver a transcribir…", accion: () => abrirTranscribir(+boton.dataset.archivo) });
+  abrirMenu(boton, items);
+}
+
+async function copiarTranscripcion(clave) {
+  const d = await api("GET", `/api/proyectos/${E.proyecto.id}/transcripciones/${clave}`);
+  const texto = d.turnos.map((t) => `[${hhmmss(t.inicio)}] ${d.diarizado ? nombreVoz(d, t.hablante) + ": " : ""}${t.texto}`).join("\n\n");
+  try { await navigator.clipboard.writeText(texto); } catch (e) { copiarConArea(texto); }
+  avisoFlotante("Transcripción copiada. Lleva los datos reales: para una IA, usa la copia seudonimizada.");
+}
+
+// --- elegir cómo transcribir
+
+async function abrirTranscribir(aid) {
+  const a = E.proyecto.archivos.find((x) => x.id === aid);
+  if (!a) return;
+  TRANS.archivo = a;
+  const e = await api("GET", "/api/transcripcion");
+  TRANS.estado = Object.assign(TRANS.estado || {}, e);
+  $("#transcribir-titulo").textContent = `Transcribir «${a.rel.split(/[\\/]/).pop()}»`;
+  const voces = e.modelos_voz || [];
+  const elegido = voces.some((m) => m.nombre === e.voz_modelo) ? e.voz_modelo : "large-v3-turbo";
+  const desc = { "small": ["Rápida", "Buena con voces claras. Un juicio de dos horas tarda unos 15 minutos en un Mac con chip Apple."],
+                 "large-v3-turbo": ["Precisa (recomendada para juicios)", "Entiende mejor nombres, cifras, ruido y voces lejanas del micrófono. Tarda más, sobre todo en un ordenador sin tarjeta gráfica."] };
+  const faltaDiar = (e.modelos || []).filter((m) => !m.descargado);
+  $("#transcribir-cuerpo").innerHTML = `
+    <fieldset class="campo"><legend>Calidad</legend>
+      ${voces.map((m) => `<label class="opcion"><input type="radio" name="trans-modelo" value="${esc(m.nombre)}"${m.nombre === elegido ? " checked" : ""}>
+        <span><b>${esc((desc[m.nombre] || [m.nombre])[0])}</b>${m.descargado ? "" : ` <span class="nota">· se descarga una vez (${m.mb} MB)</span>`}<br><span class="nota">${esc((desc[m.nombre] || ["", m.descripcion])[1])}</span></span></label>`).join("")}
+    </fieldset>
+    <label class="campo">¿Cuántas personas hablan?
+      <select id="trans-hablantes">
+        <option value="0">No lo sé: que lo averigüe Seudónimo</option>
+        <option value="1">Solo una (no separar voces)</option>
+        ${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}">${n}</option>`).join("")}
+      </select></label>
+    ${!e.diarizacion ? `<p class="nota aviso">Esta instalación no puede separar las voces: se transcribirá todo como una sola voz.</p>` :
+      faltaDiar.length ? `<p class="nota">Para separar las voces se descargan una sola vez unos ${faltaDiar.reduce((x, m) => x + m.mb, 0)} MB de modelos.</p>` : ""}
+    <p class="nota">Todo se hace en este ordenador: la grabación no sale de él. Mientras tanto puedes seguir usando Seudónimo, y el Word queda en una carpeta «Transcripciones» junto a la grabación.</p>
+    <div id="transcribir-descarga" class="nota" hidden></div>`;
+  $("#transcribir-empezar").disabled = false;
+  $("#dlg-transcribir").showModal();
+}
+
+async function esperarDescarga(ruta, clave, texto) {
+  const caja = $("#transcribir-descarga");
+  caja.hidden = false;
+  for (;;) {
+    const r = await api("GET", ruta);
+    const d = clave ? r[clave] : r;
+    caja.textContent = d.mensaje || texto;
+    if (d.fase === "error") throw new Error(d.error || "No se ha podido descargar.");
+    if (d.fase !== "trabajando") return;
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+}
+
+async function empezarTranscripcion() {
+  const a = TRANS.archivo;
+  const modelo = ($('input[name="trans-modelo"]:checked') || {}).value || "small";
+  const hablantes = +$("#trans-hablantes").value;
+  const b = $("#transcribir-empezar");
+  b.disabled = true;
+  try {
+    let e = await api("GET", "/api/transcripcion");
+    if (!(e.modelos_voz || []).find((m) => m.nombre === modelo && m.descargado)) {
+      await api("POST", "/api/voz/descargar", { nombre: modelo });
+      await esperarDescarga("/api/voz", "descarga", "Descargando el modelo de voz…");
+    }
+    if (hablantes !== 1 && e.diarizacion && (e.modelos || []).some((m) => !m.descargado)) {
+      await api("POST", "/api/transcripcion/descargar");
+      await esperarDescarga("/api/transcripcion", "descarga", "Descargando los modelos para separar voces…");
+    }
+    TRANS.estado = await api("POST", `/api/proyectos/${E.proyecto.id}/transcribir`, { archivo: a.id, modelo, hablantes });
+    $("#dlg-transcribir").close();
+    avisoFlotante("Transcribiendo. Puedes seguir trabajando: el avance se ve junto a la grabación.");
+    refrescarTranscripciones();
+  } catch (err) {
+    b.disabled = false;
+    alerta(err.message, "No se ha podido transcribir");
+  }
+}
+
+// --- revisar: quién habla y correcciones
+
+async function abrirTranscripcion(clave) {
+  const d = await api("GET", `/api/proyectos/${E.proyecto.id}/transcripciones/${clave}`);
+  TRANS.actual = d;
+  TRANS.copia = JSON.parse(JSON.stringify(d.turnos));      // la copia de trabajo: aquí van los cambios
+  TRANS.voces = d.hablantes.slice();
+  $("#trans-titulo").textContent = d.nombre;
+  pintarDatosTranscripcion();
+  $("#trans-buscar").value = "";
+  pintarHablantes();
+  pintarTurnos();
+  marcarSucio(false);
+  $("#dlg-transcripcion").showModal();
+}
+
+function pintarDatosTranscripcion() {
+  const d = TRANS.actual, n = TRANS.voces.length;
+  $("#trans-datos").textContent = `${hhmmss(d.duracion)} · ${TRANS.copia.length} intervenciones · ${d.diarizado || n > 1 ? n + (n === 1 ? " voz" : " voces") : "sin separar voces"}`;
+}
+
+function pintarHablantes(sugerencias = {}) {
+  const d = TRANS.actual;
+  const n = {};
+  TRANS.copia.forEach((t) => { n[t.hablante] = (n[t.hablante] || 0) + 1; });
+  const previos = Object.fromEntries($$("[data-nombre-h]").map((i) => [i.dataset.nombreH, i.value]));
+  $("#trans-lista-hablantes").innerHTML = TRANS.voces.map((h) => {
+    const primera = (TRANS.copia.find((t) => t.hablante === h) || {}).texto || "";
+    const s = sugerencias[h];
+    const valor = h in previos ? previos[h] : ((d.nombres || {})[h] || "");
+    return `<div class="trans-voz" style="--c:${colorVoz(h)}">
+      <label class="campo"><span class="trans-chip">Hablante ${h.slice(1)} · ${n[h] || 0} ${n[h] === 1 ? "intervención" : "intervenciones"}</span>
+        <input type="text" data-nombre-h="${h}" value="${esc(valor || (s ? s.papel : ""))}" placeholder="Nombre o papel (p. ej., Magistrada)" maxlength="60"${s && !valor ? ' class="sugerido"' : ""}></label>
+      ${s && s.motivo && !valor ? `<p class="nota">Propuesta: ${esc(s.motivo)}</p>` : ""}
+      ${primera ? `<p class="nota trans-muestra">«${esc(primera.slice(0, 140))}${primera.length > 140 ? "…" : ""}»</p>` : `<p class="nota trans-muestra">Sin intervenciones: no saldrá en el Word.</p>`}
+      ${TRANS.voces.length > 1 && n[h] ? `<select class="trans-unir" data-unir="${h}" aria-label="Unir con otra voz">
+        <option value="">Es la misma persona que…</option>${TRANS.voces.filter((x) => x !== h).map((x) => `<option value="${x}">${esc(nombreVozActual(x))}</option>`).join("")}</select>` : ""}</div>`;
+  }).join("");
+}
+
+function pintarTurnos() {
+  const d = TRANS.actual;
+  const q = ($("#trans-buscar").value || "").trim().toLowerCase();
+  const varias = d.diarizado || TRANS.voces.length > 1;
+  const opciones = (sel) => TRANS.voces.map((h) => `<option value="${h}"${h === sel ? " selected" : ""}>${esc(nombreVozActual(h))}</option>`).join("")
+    + `<option value="nuevo">Otra persona…</option>`;
+  let visibles = 0;
+  $("#trans-turnos").innerHTML = TRANS.copia.map((t, i) => {
+    if (q && !t.texto.toLowerCase().includes(q)) return "";
+    visibles++;
+    return `<div class="trans-turno" style="--c:${colorVoz(t.hablante)}">
+      <div class="trans-meta"><span class="trans-tiempo">${hhmmss(t.inicio)}</span>
+        ${varias ? `<select data-turno-h="${i}" aria-label="Quién habla">${opciones(t.hablante)}</select>` : ""}
+        <button type="button" class="boton-texto trans-dividir" data-dividir="${i}" title="Haz clic en el texto donde empieza otra persona y pulsa aquí">Dividir aquí</button></div>
+      <p class="trans-frase" contenteditable="plaintext-only" spellcheck="true" data-turno-t="${i}">${esc(t.texto)}</p></div>`;
+  }).join("") || `<p class="nota">${q ? "No aparece «" + esc(q) + "» en la transcripción." : "Sin intervenciones."}</p>`;
+  $("#trans-cuenta").textContent = q ? `${visibles} de ${TRANS.copia.length}` : "";
+  pintarDatosTranscripcion();
+}
+
+function nombreVozActual(h) {
+  const i = $(`[data-nombre-h="${h}"]`);
+  return (i && i.value.trim()) || nombreVoz(TRANS.actual, h);
+}
+
+function marcarSucio(s = true) {
+  TRANS.sucio = s;
+  $("#trans-guardar").disabled = !s;
+  $("#trans-cerrar").textContent = s ? "Cerrar sin guardar" : "Cerrar";
+}
+
+function vozNueva() {
+  const h = "H" + (Math.max(0, ...TRANS.voces.map((x) => +x.slice(1))) + 1);
+  TRANS.voces.push(h);
+  return h;
+}
+
+// Parte una intervención en dos por donde está el cursor: la segunda parte es de otra persona
+TRANS.ultimoCursor = null;
+function dividirTurno(i) {
+  const t = TRANS.copia[i];
+  const p = $(`[data-turno-t="${i}"]`);
+  let pos = null;
+  const c = TRANS.ultimoCursor;
+  if (c && c.i === i) pos = c.pos;
+  if (pos == null || pos <= 0 || pos >= t.texto.length) {
+    alerta("Haz clic en el texto justo donde empieza a hablar otra persona y pulsa «Dividir aquí».", "¿Dónde la divido?");
+    return;
+  }
+  const a = t.texto.slice(0, pos).trim(), b = t.texto.slice(pos).trim();
+  if (!a || !b) return;
+  const corte = t.inicio + (t.fin - t.inicio) * (a.length / (a.length + b.length));
+  // la segunda parte: de quien hable en la intervención siguiente, o de una voz nueva
+  const sig = TRANS.copia[i + 1];
+  const otro = sig && sig.hablante !== t.hablante ? sig.hablante : (TRANS.voces.find((h) => h !== t.hablante) || vozNueva());
+  TRANS.copia.splice(i, 1, { hablante: t.hablante, inicio: t.inicio, fin: +corte.toFixed(2), texto: a },
+                           { hablante: otro, inicio: +corte.toFixed(2), fin: t.fin, texto: b });
+  TRANS.ultimoCursor = null;
+  marcarSucio(true);
+  pintarHablantes();
+  pintarTurnos();
+  const s = $(`[data-turno-h="${i + 1}"]`);
+  if (s) s.focus();
+  if (p) p.blur();
+}
+
+async function sugerirVoces() {
+  const b = $("#trans-sugerir");
+  b.disabled = true;
+  const antes = b.textContent;
+  b.textContent = "Pensando… (puede tardar un minuto)";
+  try {
+    const r = await api("POST", `/api/proyectos/${E.proyecto.id}/transcripciones/${TRANS.actual.clave}/sugerir`);
+    const s = r.sugerencias || {};
+    if (!Object.keys(s).length) { avisoFlotante("El modelo no ha sabido proponer quién es cada voz."); return; }
+    // solo se rellenan las casillas vacías; lo que ya escribió el usuario no se toca
+    pintarHablantes(s);
+    marcarSucio(true);
+    pintarTurnos();
+    avisoFlotante("Propuesta lista: revísala antes de guardar.");
+  } catch (e) { alerta(e.message); }
+  finally { b.disabled = false; b.textContent = antes; }
+}
+
+async function guardarTranscripcion() {
+  const d = TRANS.actual;
+  const pid = E.proyecto.id;
+  const nombres = Object.fromEntries($$("[data-nombre-h]").map((i) => [i.dataset.nombreH, i.value.trim()]).filter(([, v]) => v));
+  const b = $("#trans-guardar");
+  b.disabled = true;
+  try {
+    let r = await api("POST", `/api/proyectos/${pid}/transcripciones/${d.clave}/corregir`, { turnos: TRANS.copia });
+    const n = {};
+    for (const [h, v] of Object.entries(nombres)) if (r.hablantes.includes(h)) n[h] = v;
+    r = await api("PUT", `/api/proyectos/${pid}/transcripciones/${d.clave}/nombres`, { nombres: n });
+    TRANS.actual = r;
+    TRANS.copia = JSON.parse(JSON.stringify(r.turnos));
+    TRANS.voces = r.hablantes.slice();
+    $("#trans-lista-hablantes").innerHTML = "";
+    pintarHablantes();
+    pintarTurnos();
+    marcarSucio(false);
+    avisoFlotante("Guardado: el Word y los subtítulos ya llevan los cambios.");
+    refrescarTranscripciones();
+  } catch (e) { b.disabled = false; alerta(e.message); }
+}
+
+async function seudonimizarTranscripcion(clave) {
+  const r = await api("POST", `/api/proyectos/${E.proyecto.id}/transcripciones/${clave}/seudonimizar`);
+  E.proyecto = await api("GET", `/api/proyectos/${E.proyecto.id}`);
+  avisoFlotante("Seudonimizando el Word de la transcripción: aparecerá en la lista de documentos con su copia.");
+  if (r.id) E.trabajos[r.id] = r.estado;
+  await refrescarOperaciones();
+}
+
+function prepararTranscripcion() {
+  $("#transcribir-empezar").addEventListener("click", empezarTranscripcion);
+  $("#trans-sugerir").addEventListener("click", sugerirVoces);
+  $("#trans-guardar").addEventListener("click", guardarTranscripcion);
+  $("#trans-abrir-word").addEventListener("click", () => TRANS.actual && TRANS.actual.word && api("POST", "/api/abrir", { ruta: TRANS.actual.word }).catch((e) => alerta(e.message)));
+  $("#trans-buscar").addEventListener("input", () => pintarTurnos());
+  $("#trans-lista-hablantes").addEventListener("input", (ev) => {
+    if (ev.target.dataset.nombreH) { ev.target.classList.remove("sugerido"); marcarSucio(true); }
+  });
+  $("#trans-lista-hablantes").addEventListener("change", (ev) => {
+    const de = ev.target.dataset.unir, a = ev.target.value;
+    if (de && a) {     // la separación partió a una persona en dos voces: todas sus intervenciones pasan a la otra
+      TRANS.copia.forEach((t) => { if (t.hablante === de) t.hablante = a; });
+      marcarSucio(true);
+      pintarHablantes();
+      avisoFlotante(`Unidas: las intervenciones de ${nombreVozActual(de)} pasan a ${nombreVozActual(a)}.`);
+    }
+    pintarTurnos();
+  });
+  $("#trans-turnos").addEventListener("change", (ev) => {
+    const i = ev.target.dataset.turnoH;
+    if (i == null) return;
+    TRANS.copia[+i].hablante = ev.target.value === "nuevo" ? vozNueva() : ev.target.value;
+    marcarSucio(true);
+    pintarHablantes();
+    pintarTurnos();
+  });
+  $("#trans-turnos").addEventListener("input", (ev) => {
+    const i = ev.target.dataset.turnoT;
+    if (i == null) return;
+    TRANS.copia[+i].texto = ev.target.textContent;
+    marcarSucio(true);
+  });
+  // dónde estaba el cursor (el botón «Dividir aquí» se lo lleva al pulsarlo)
+  const cursor = () => {
+    const sel = getSelection();
+    const p = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest("[data-turno-t]");
+    if (!p) return;
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    r.setEnd(sel.anchorNode, sel.anchorOffset);
+    TRANS.ultimoCursor = { i: +p.dataset.turnoT, pos: r.toString().length };
+  };
+  $("#trans-turnos").addEventListener("keyup", cursor);
+  $("#trans-turnos").addEventListener("mouseup", cursor);
+  $("#trans-turnos").addEventListener("mousedown", (ev) => { if (ev.target.closest("[data-dividir]")) ev.preventDefault(); });
+  $("#trans-turnos").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-dividir]");
+    if (b) { ev.stopPropagation(); dividirTurno(+b.dataset.dividir); }
+  });
+  // con Esc y cambios sin guardar no se cierra: hay que elegir «Guardar cambios» o «Cerrar sin guardar»
+  $("#dlg-transcripcion").addEventListener("cancel", (ev) => {
+    if (TRANS.sucio) { ev.preventDefault(); avisoFlotante("Hay cambios sin guardar: pulsa «Guardar cambios» o «Cerrar sin guardar»."); }
+  });
+}
+
 // ------------------------------------------------------------------ caso sintético
 
 const SINT = { estado: null, temporizador: null, caso: null };
@@ -2205,10 +2583,10 @@ async function refrescarCola() {
     const enCola = activos.length - 1;
     el.hidden = false;
     el.dataset.colaProyecto = curso.proyecto;
-    el.innerHTML = `<span class="cola-titulo"><i class="punto-vivo"></i>Seudonimizando · ${Math.round(curso.progreso * 100)} %</span>
+    el.innerHTML = `<span class="cola-titulo"><i class="punto-vivo"></i>${curso.tipo === "transcripcion" ? "Transcribiendo" : "Seudonimizando"} · ${Math.round(curso.progreso * 100)} %</span>
       <span class="cola-detalle">${esc(curso.nombre_proyecto)}${enCola ? ` · ${enCola} más en cola` : ""}</span>
       <span class="progreso"><i style="width:${Math.round(curso.progreso * 100)}%"></i></span>`;
-    el.title = activos.map((t, i) => `${i ? "En cola" : "En curso"}: ${t.nombre_proyecto} (${t.documentos} documento${t.documentos === 1 ? "" : "s"})`).join("\n");
+    el.title = activos.map((t, i) => `${i ? "En cola" : "En curso"}: ${t.nombre_proyecto} (${t.tipo === "transcripcion" ? "transcripción de " + (t.nombre || "una grabación") : t.documentos + " documento" + (t.documentos === 1 ? "" : "s")})`).join("\n");
   }
   E.colaReloj = setTimeout(refrescarCola, activos.length ? 4000 : 12000);
 }
@@ -2371,6 +2749,11 @@ function enlazar() {
       else if (d.sugerencia) enviar(d.sugerencia);
       else if (d.rellenar) rellenar(d.rellenar);
       else if (d.menuCopia) { ev.stopPropagation(); menuCopia(b); }
+      else if (d.transcribir) abrirTranscribir(+d.transcribir);
+      else if (d.transRevisar) await abrirTranscripcion(d.transRevisar);
+      else if (d.transSeud) await seudonimizarTranscripcion(d.transSeud);
+      else if (d.transCancelar) { await api("POST", "/api/transcripcion/cancelar"); refrescarTranscripciones(); }
+      else if (d.menuTrans) { ev.stopPropagation(); menuTranscripcion(b); }
       else if (d.quitarCarpeta) { await api("DELETE", `/api/proyectos/${E.proyecto.id}/carpetas/${d.quitarCarpeta}`); E.proyecto = await api("GET", `/api/proyectos/${E.proyecto.id}`); pintarArchivos(); }
       else if (d.cancelar) { await api("POST", `/api/trabajos/${d.cancelar}/cancelar`); avisoFlotante("Cancelado. Lo ya terminado se conserva."); refrescarOperaciones(); }
       else if (d.abrir) await api("POST", "/api/abrir", { ruta: d.abrir });

@@ -23,6 +23,7 @@ tar -xzf "$D/descargas/python-mac.tar.gz" -C "$REC/"
 PY="$REC/python/bin/python3"
 "$PY" -m pip install -q --disable-pip-version-check --no-warn-script-location -r "$D/requisitos/mac.txt"
 "$PY" -m pip uninstall -y -q pip setuptools >/dev/null 2>&1 || true
+rm -rf "$REC"/python/lib/python3.*/site-packages/sherpa_onnx/include   # cabeceras de C: no hacen falta para ejecutar
 find "$REC/python/lib" -type d \( -name "test" -o -name "tests" -o -name "idlelib" -o -name "tkinter" -o -name "turtledemo" \) -prune -exec rm -rf {} + 2>/dev/null || true
 
 # 2. El núcleo (servicio local)

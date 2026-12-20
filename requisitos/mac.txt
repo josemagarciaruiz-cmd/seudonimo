@@ -9,3 +9,8 @@ keyring==25.7.0
 pyobjc-framework-Vision
 reportlab==5.1.2
 olefile==0.47
+# Transcripción de grabaciones: lector de audio y vídeo (PyAV, con FFmpeg LGPL) y separación de voces (sherpa-onnx)
+numpy==2.3.5
+av==19.1.0
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4

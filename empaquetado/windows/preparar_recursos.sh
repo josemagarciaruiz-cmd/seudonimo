@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepara los recursos del instalador de Windows (Python embebido, librerías, Tesseract,
-# whisper-cli para el dictado y el núcleo) en escritorio/src-tauri/recursos/. Se ejecuta en Linux o Mac; no hace falta Windows.
+# whisper-cli para el dictado y la transcripción, y el núcleo) en escritorio/src-tauri/recursos/. Se ejecuta en Linux o Mac; no hace falta Windows.
 #
 # Necesita en descargas/:
 #   python-embed.zip     https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip
@@ -31,6 +31,10 @@ python3 -m pip download --quiet --no-deps --dest "$DESC/ruedas-win" --platform w
   --only-binary=:all: -r "$D/requisitos/windows.txt"
 for w in "$DESC"/ruedas-win/*.whl; do unzip -q -o "$w" -d "$REC/python/Lib/site-packages"; done
 find "$REC/python/Lib/site-packages" -name "__pycache__" -type d -prune -exec rm -rf {} +
+# las ruedas que traen «.data» (sherpa-onnx-core) repiten ahí sus DLL: las buenas ya están en su carpeta
+rm -rf "$REC/python/Lib/site-packages/"*.data
+# cabeceras y bibliotecas de enlace de sherpa-onnx: no hacen falta para ejecutar
+rm -rf "$REC/python/Lib/site-packages/sherpa_onnx/include" "$REC/python/Lib/site-packages/sherpa_onnx/lib/"*.lib
 
 # 3. Tesseract (OCR de Windows): carpeta ya preparada o extraída del instalador oficial con 7-Zip
 if [ ! -d "$DESC/tesseract" ] && [ -f "$DESC/tesseract-setup.exe" ]; then

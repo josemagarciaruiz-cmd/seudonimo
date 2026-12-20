@@ -254,6 +254,42 @@
   </form>
 </dialog>
 
+<dialog id="dlg-transcribir" class="dialogo">
+  <form method="dialog">
+    <h2 id="transcribir-titulo">Transcribir</h2>
+    <p class="nota">Seudónimo escribe lo que se dice en la grabación, con el minuto de cada intervención, y separa la voz de cada persona. Sirve para juicios, conciliaciones, reuniones, llamadas o notas de voz.</p>
+    <div id="transcribir-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span>
+      <button value="cerrar" class="boton">Cancelar</button>
+      <button type="button" class="boton boton-principal" id="transcribir-empezar">Transcribir</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-transcripcion" class="dialogo dialogo-trans">
+  <form method="dialog">
+    <div class="sint-rev-cab"><h2 id="trans-titulo">Transcripción</h2><span class="nota" id="trans-datos"></span></div>
+    <div class="trans-cuerpo">
+      <aside class="trans-hablantes">
+        <h3>Quién habla</h3>
+        <p class="nota">Pon el nombre o el papel de cada voz. Se usará en el Word y en los subtítulos.</p>
+        <div id="trans-lista-hablantes"></div>
+        <button type="button" class="boton boton-chico" id="trans-sugerir" title="El modelo de IA lee la transcripción y propone quién es cada voz (en este ordenador)">Proponer quién es cada uno</button>
+      </aside>
+      <section class="trans-texto">
+        <div class="trans-busca"><input type="search" id="trans-buscar" placeholder="Buscar en la transcripción…" aria-label="Buscar en la transcripción"><span class="nota" id="trans-cuenta"></span></div>
+        <p class="nota">Si una intervención es de otra persona, cámbiala en su desplegable. Si en una hablan dos, haz clic donde empieza la segunda y pulsa «Dividir aquí». El texto se corrige escribiendo encima.</p>
+        <div id="trans-turnos"></div>
+      </section>
+    </div>
+    <div class="dialogo-pie">
+      <button type="button" class="boton-texto" id="trans-abrir-word">Abrir el Word</button><span class="hueco"></span>
+      <button value="cerrar" class="boton" id="trans-cerrar">Cerrar</button>
+      <button type="button" class="boton boton-principal" id="trans-guardar" disabled>Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlg-sintetico" class="dialogo dialogo-ancho">
   <form method="dialog">
     <h2>Caso sintético</h2>

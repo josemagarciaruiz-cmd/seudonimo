@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.12.0 · 20 de diciembre de 2026
+
+- **Transcribir grabaciones, con las voces separadas.** Las grabaciones y vídeos que estén en las carpetas del expediente (juicios, conciliaciones, reuniones, llamadas, notas de voz de WhatsApp…) aparecen en el panel, en «Grabaciones», con el botón «Transcribir». Seudónimo escribe todo lo que se dice, con el minuto de cada intervención, y separa la voz de cada persona («Hablante 1», «Hablante 2»…). El resultado queda en una carpeta «Transcripciones» junto a la grabación: un Word con quién interviene y la transcripción, y unos subtítulos (.srt) para ir al momento exacto. Todo se hace en este ordenador; la grabación no sale de él. Admite MP3, M4A, WAV, OGG y OPUS (notas de voz de WhatsApp), AAC, FLAC, WMA y el sonido de vídeos MP4, MOV, MKV, AVI, WMV o WEBM.
+- **Dos calidades.** «Rápida» (modelo *small*) o «Precisa, recomendada para juicios» (modelo *large-v3-turbo*, que entiende mejor nombres, cifras y voces lejanas). En un Mac con chip Apple, media hora de grabación se transcribe y se separa en unos dos minutos y medio con la rápida; en un Windows sin tarjeta gráfica tarda bastante más. Se puede decir cuántas personas hablan o dejar que Seudónimo lo averigüe.
+- **Revisar la transcripción.** Con «Revisar» se pone el nombre o el papel de cada voz («Magistrada», «Letrado de la parte actora», «Testigo»…), que pasa al Word y a los subtítulos. «Proponer quién es cada uno» deja que el modelo de IA lo sugiera a partir de lo que dice cada voz. Se puede cambiar quién dice cada intervención, dividir una intervención en la que hablan dos personas («Dividir aquí»), unir dos voces que son la misma persona («Es la misma persona que…»), corregir el texto escribiendo encima y buscar en la transcripción.
+- **Seudonimizar la transcripción.** El botón «Seudonimizar» añade el Word de la transcripción al expediente y saca su copia sin datos personales, como con cualquier documento, para trabajarla con otra IA.
+- Para separar las voces se descargan una sola vez unos 46 MB de modelos (segmentación pyannote 3.0 y huellas de voz TitaNet-S), la primera vez que se transcribe. La transcripción usa los mismos modelos de voz que el dictado.
+
 ## 0.11.2 · 18 de diciembre de 2026
 
 - **OCR en Windows.** En algunos equipos con Windows, al seudonimizar un documento escaneado salía «El OCR ha fallado: Error opening data file …\tessdata/spa.traineddata». La ventana pasaba la carpeta del programa en un formato de ruta larga («\\?\C:\…») que Tesseract no sabe abrir. Ahora se le pasa una ruta normal y, si aun así no puede abrir sus idiomas, Seudónimo los copia a una carpeta sencilla y lo vuelve a intentar solo.

@@ -51,6 +51,7 @@ import proveedores  # noqa: E402
 import registro as registro_mod  # noqa: E402
 import sintetico  # noqa: E402
 import trabajos  # noqa: E402
+import transcripcion  # noqa: E402
 import voz  # noqa: E402
 from version import VERSION  # noqa: E402
 
@@ -242,6 +243,136 @@ def voz_transcribir():
         return jsonify(error=str(e)), 400
 
 
+# ---------------------------------------------------------------- transcripción de audios
+
+def _estado_transcripcion():
+    e = dict(transcripcion.ESTADO)
+    e.update(transcripcion.estado_modelos())
+    e["voz_modelo"] = ALM.ajuste("transcripcion_modelo", "") or ALM.ajuste("voz_modelo", "small")
+    return e
+
+
+@app.get("/api/transcripcion")
+def transcripcion_estado():
+    return jsonify(_estado_transcripcion())
+
+
+@app.post("/api/transcripcion/descargar")
+def transcripcion_descargar():
+    transcripcion.descargar_modelos()
+    return jsonify(transcripcion.DESCARGA)
+
+
+@app.post("/api/transcripcion/cancelar")
+def transcripcion_cancelar():
+    return jsonify(ok=transcripcion.cancelar())
+
+
+@app.post("/api/proyectos/<int:pid>/transcribir")
+def transcribir_audio(pid):
+    _proyecto(pid)
+    d = _json()
+    a = ALM.archivo(pid, int(d.get("archivo") or 0))
+    if not a or (a.get("ext") or "").lower() not in transcripcion.AUDIO:
+        return jsonify(error="Elige un audio o un vídeo del expediente."), 400
+    if not os.path.isfile(a["ruta"]):
+        return jsonify(error="El archivo ya no está en su carpeta."), 400
+    if os.path.getsize(a["ruta"]) > transcripcion.LIMITE_BYTES:
+        return jsonify(error="El archivo es demasiado grande (más de 8 GB)."), 400
+    modelo = d.get("modelo") if any(m["nombre"] == d.get("modelo") for m in voz.MODELOS) else "small"
+    ALM.poner_ajuste("transcripcion_modelo", modelo)
+    try:
+        hablantes = max(0, min(20, int(d.get("hablantes") or 0)))
+    except (TypeError, ValueError):
+        hablantes = 0
+    try:
+        transcripcion.iniciar(pid, a["ruta"], a["nombre"], modelo, hablantes, VERSION)
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 409
+    return jsonify(_estado_transcripcion())
+
+
+@app.get("/api/proyectos/<int:pid>/transcripciones")
+def transcripciones(pid):
+    _proyecto(pid)
+    return jsonify(transcripciones=transcripcion.lista(pid), estado=_estado_transcripcion())
+
+
+@app.get("/api/proyectos/<int:pid>/transcripciones/<clave>")
+def ver_transcripcion(pid, clave):
+    _proyecto(pid)
+    d = transcripcion.leer(pid, clave)
+    if not d:
+        abort(404)
+    d["word_existe"] = bool(d.get("word")) and os.path.isfile(d["word"])
+    return jsonify(d)
+
+
+@app.put("/api/proyectos/<int:pid>/transcripciones/<clave>/nombres")
+def nombres_transcripcion(pid, clave):
+    _proyecto(pid)
+    try:
+        d = transcripcion.poner_nombres(pid, clave, _json().get("nombres") or {})
+    except KeyError:
+        abort(404)
+    except OSError as e:
+        return jsonify(error="No se ha podido escribir el Word (¿está abierto?): %s" % e), 409
+    return jsonify(d)
+
+
+@app.post("/api/proyectos/<int:pid>/transcripciones/<clave>/corregir")
+def corregir_transcripcion(pid, clave):
+    _proyecto(pid)
+    try:
+        d = transcripcion.corregir(pid, clave, _json().get("turnos") or [])
+    except KeyError:
+        abort(404)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except OSError as e:
+        return jsonify(error="No se ha podido escribir el Word (¿está abierto?): %s" % e), 409
+    return jsonify(d)
+
+
+@app.post("/api/proyectos/<int:pid>/transcripciones/<clave>/sugerir")
+def sugerir_papeles(pid, clave):
+    p = _proyecto(pid)
+    d = transcripcion.leer(pid, clave)
+    if not d:
+        abort(404)
+    prov = proveedores.actual()
+    modelo = p.get("modelo") or ALM.ajuste("modelo_defecto", motor.MODELO)
+    try:
+        return jsonify(sugerencias=transcripcion.sugerir_papeles(d, prov, modelo))
+    except Exception as e:  # noqa: BLE001
+        return jsonify(error="No se han podido proponer los papeles: %s" % str(e)[:200]), 400
+
+
+@app.post("/api/proyectos/<int:pid>/transcripciones/<clave>/seudonimizar")
+def seudonimizar_transcripcion(pid, clave):
+    """Añade el Word de la transcripción al expediente (si no estaba) y lo seudonimiza como un documento más."""
+    p = _proyecto(pid)
+    d = transcripcion.leer(pid, clave)
+    if not d or not d.get("word") or not os.path.isfile(d["word"]):
+        return jsonify(error="No encuentro el Word de esta transcripción."), 400
+    a = next((x for x in ALM.archivos(pid) if os.path.abspath(x["ruta"]) == os.path.abspath(d["word"])), None)
+    if not a:
+        c = ALM.anadir_carpeta(pid, d["word"], "archivo")
+        ALM.guardar_inventario(pid, c["id"], herramientas.inventariar(d["word"], "archivo"))
+        a = next((x for x in ALM.archivos(pid) if os.path.abspath(x["ruta"]) == os.path.abspath(d["word"])), None)
+    else:   # el Word ha podido cambiar (nombres puestos después): se vuelve a leer su carpeta
+        for c in ALM.carpetas(pid):
+            if c["id"] == a["carpeta"] and os.path.exists(c["ruta"]):
+                ALM.guardar_inventario(pid, c["id"], herramientas.inventariar(c["ruta"], c["tipo"]))
+        a = ALM.archivo(pid, a["id"]) or a
+    if not a or not a["admitido"]:
+        return jsonify(error="No se puede seudonimizar el Word de la transcripción."), 400
+    modelo = p.get("modelo") or ALM.ajuste("modelo_defecto", motor.MODELO)
+    tid = GESTOR.lanzar(p, [a], p["perfil"], modelo, None, False, {})
+    ALM.tocar(pid)
+    return jsonify(id=tid, estado=GESTOR.estado(tid), archivo=a["id"])
+
+
 @app.get("/api/instalacion")
 def instalacion_estado():
     return jsonify(instalacion.comprobar())
@@ -279,7 +410,7 @@ def crear_proyecto():
 def ver_proyecto(pid):
     p = _proyecto(pid)
     p["carpetas"] = ALM.carpetas(pid)
-    p["archivos"] = ALM.archivos(pid)
+    p["archivos"] = _con_audios(ALM.archivos(pid))
     p["trabajos_activos"] = GESTOR.activos(pid)
     g = trabajos.modo_guardar(p)
     p["guardar_efectivo"] = g["modo"]
@@ -287,6 +418,15 @@ def ver_proyecto(pid):
     p["salida_sincronizada"] = bool(p["salida_efectiva"]) and rutas.sincronizada(p["salida_efectiva"])
     p["conservar"] = sorted(trabajos.conservar(p))
     return jsonify(p)
+
+
+def _con_audios(archivos):
+    """Los audios y vídeos no se seudonimizan, pero se pueden transcribir: se marcan para el panel."""
+    for a in archivos:
+        if (a.get("ext") or "").lower() in transcripcion.AUDIO:
+            a["audio"] = True
+            a["motivo"] = None
+    return archivos
 
 
 @app.patch("/api/proyectos/<int:pid>")
@@ -343,7 +483,7 @@ def anadir_carpeta(pid):
     if not añadidas:
         return jsonify(error="No encuentro esa carpeta o archivo."), 400
     ALM.tocar(pid)
-    return jsonify(carpetas=ALM.carpetas(pid), archivos=ALM.archivos(pid))
+    return jsonify(carpetas=ALM.carpetas(pid), archivos=_con_audios(ALM.archivos(pid)))
 
 
 @app.post("/api/proyectos/<int:pid>/carpetas/actualizar")
@@ -352,13 +492,13 @@ def actualizar_carpetas(pid):
     for c in ALM.carpetas(pid):
         if os.path.exists(c["ruta"]):
             ALM.guardar_inventario(pid, c["id"], herramientas.inventariar(c["ruta"], c["tipo"]))
-    return jsonify(carpetas=ALM.carpetas(pid), archivos=ALM.archivos(pid))
+    return jsonify(carpetas=ALM.carpetas(pid), archivos=_con_audios(ALM.archivos(pid)))
 
 
 @app.delete("/api/proyectos/<int:pid>/carpetas/<int:cid>")
 def quitar_carpeta(pid, cid):
     ALM.quitar_carpeta(pid, cid)
-    return jsonify(carpetas=ALM.carpetas(pid), archivos=ALM.archivos(pid))
+    return jsonify(carpetas=ALM.carpetas(pid), archivos=_con_audios(ALM.archivos(pid)))
 
 
 # ---------------------------------------------------------------- conversaciones
@@ -560,6 +700,11 @@ def trabajos_activos():
         res.append({"id": t["id"], "proyecto": m.get("proyecto"), "nombre_proyecto": nombres.get(m.get("proyecto"), ""),
                     "estado": t["estado"], "progreso": t["progreso"], "documentos": len(t["docs"]),
                     "creado": m.get("creado", 0)})
+    if transcripcion.ocupado():
+        e = transcripcion.ESTADO
+        res.append({"id": "transcripcion", "proyecto": e.get("proyecto"), "nombre_proyecto": nombres.get(e.get("proyecto"), ""),
+                    "estado": "procesando", "progreso": e.get("progreso", 0), "documentos": 1, "creado": e.get("empezado", 0),
+                    "tipo": "transcripcion", "nombre": e.get("nombre")})
     res.sort(key=lambda x: (x["estado"] != "procesando", x["creado"]))
     return jsonify(res)
 

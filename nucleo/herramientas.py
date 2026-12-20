@@ -338,8 +338,8 @@ def inventariar(raiz, tipo="carpeta"):
         rutas_ = []
         base = raiz
         for dirpath, dirnames, filenames in os.walk(raiz, followlinks=False):
-            # «Seudonimizados» es donde la aplicación deja las copias: nunca se vuelve a leer como original
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() != "seudonimizados")
+            # «Seudonimizados» y «Transcripciones» son donde la aplicación deja copias y transcripciones: no son originales
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in ("seudonimizados", "transcripciones"))
             for f in sorted(filenames):
                 rutas_.append(os.path.join(dirpath, f))
                 if len(rutas_) >= LIMITE_ARCHIVOS:
