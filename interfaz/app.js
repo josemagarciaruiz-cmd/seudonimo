@@ -104,6 +104,7 @@ async function iniciar() {
   }
   enlazar();
   prepararTranscripcion();
+  prepararHerramientas();
   await refrescarSalud();
   await refrescarModelos();
   refrescarEquipo();
@@ -113,6 +114,7 @@ async function iniciar() {
   setInterval(refrescarSalud, 15000);
   refrescarCola();
   setTimeout(buscarActualizacion, 4000);
+  setTimeout(() => mostrarNovedades(false), 900);
   if (T && T.webview) {
     // arrastrar archivos o carpetas sobre la ventana los añade al proyecto
     try {
@@ -355,10 +357,11 @@ async function abrirProyecto(pid, conv) {
   const convs = E.conversaciones[pid];
   E.conversacion = conv || (convs[0] && convs[0].id) || null;
   pintarLateral();
+  HERR.sugerencias = []; HERR.sugProyecto = null;
   pintarArchivos();
   TRANS.lista = [];
   await refrescarOperaciones();
-  refrescarTranscripciones();
+  refrescarTranscripciones().then(refrescarSugerencias);
   if (E.conversacion) await abrirConversacion(E.conversacion);
   else pintarVacioProyecto();
 }
@@ -398,7 +401,7 @@ function pintarBienvenida() {
     <h2>Tus expedientes, sin salir de este ordenador</h2>
     <p>Seudónimo cambia los nombres, DNI, direcciones y demás datos de tus documentos por marcadores ([PERSONA_001]…) para que puedas usarlos con otra IA sin que salgan datos de tus clientes. Todo ocurre en este ordenador.</p>
     <div class="zona-soltar grande"><b>Arrastra aquí la carpeta de un expediente</b><span>Se crea el expediente con el nombre de la carpeta. Los originales no se tocan.</span></div>
-    <div class="plan-acciones centrado"><button class="boton boton-principal" data-accion="nuevo-proyecto">Nuevo expediente</button><button class="boton" data-accion="expediente-desde-carpeta">Elegir la carpeta…</button></div>
+    <div class="plan-acciones centrado"><button class="boton boton-principal" data-accion="nuevo-proyecto">Nuevo expediente</button><button class="boton" data-accion="expediente-desde-carpeta">Elegir la carpeta…</button><button class="boton-texto" data-accion="ejemplo">Probar con un expediente de ejemplo</button></div>
     ${ejemplosChat("Y después se lo pides al asistente con tus palabras, escribiendo o dictando:", false)}
   </div>`;
   $("#panel-archivos").innerHTML = `<p class="nota">Crea un expediente para añadir sus documentos.</p>`;
@@ -406,11 +409,13 @@ function pintarBienvenida() {
 
 const EJEMPLOS = [
   "Seudonimiza todos los documentos",
-  "Seudonimiza solo la página 6 del informe",
   "En la página 2 se ve \"Rodríguez\", tápalo",
   "¿Dónde está la copia de la carta de despido?",
-  "Guarda las copias en el Escritorio",
-  "¿Qué documentos necesitan revisión?",
+  "Hazme el resumen del juicio",
+  "Ordena los documentos y hazme la cronología",
+  "Compara el borrador con la carta definitiva",
+  "¿En qué expediente sale Distribuciones Atlánticas?",
+  "¿Qué más sabes hacer?",
 ];
 
 function ejemplosChat(titulo, activos = true) {
@@ -659,6 +664,7 @@ function nodoTapar(plan, mid, datos) {
 }
 
 function nodoPlan(plan, mid, datos) {
+  if (plan.accion === "herramienta") return nodoHerramienta(plan);
   if (plan.accion === "tapar") return nodoTapar(plan, mid, datos);
   if (plan.accion === "ubicacion") return nodoUbicacion(plan);
   if (plan.accion === "guardar") return nodoGuardar(plan, mid, datos);
@@ -839,8 +845,9 @@ function pintarArchivos() {
   html += activos.sort((a, b) => b.id.localeCompare(a.id)).map((t) => `<div class="trabajo en-curso">
       <div class="trabajo-cab"><b><i class="punto-vivo"></i> Seudonimizando ${t.docs.length === 1 ? "un documento" : t.docs.length + " documentos"} · ${Math.round(t.progreso * 100)} %</b><button class="boton-texto peligro" data-cancelar="${t.id}">Cancelar</button></div>
       <div class="progreso"><i style="width:${Math.round(t.progreso * 100)}%"></i></div><div class="trabajo-msg">${esc(t.mensaje)}</div></div>`).join("");
+  if (!activos.length) html += htmlSugerencia();
   if (pend.length && !activos.length) html += `<button class="boton boton-principal boton-grande ancho" data-accion="seudonimizar-pendientes">Seudonimizar ${pend.length === 1 ? "el documento pendiente" : "los " + pend.length + " documentos pendientes"}</button>`;
-  html += `<div class="docs-cab"><h3>Documentos${adm.length ? ` · ${adm.length}` : ""}</h3><span class="docs-cab-botones">${adm.length && !activos.length ? `<button class="boton boton-chico" data-accion="caso-sintetico" title="Un informe con los hechos del caso y sin datos que identifiquen, para trabajarlo con una IA">Caso sintético</button>` : ""}<button class="boton boton-chico" data-accion="menu-anadir" aria-haspopup="menu">+ Añadir</button></span></div>`;
+  html += `<div class="docs-cab"><h3>Documentos${adm.length ? ` · ${adm.length}` : ""}</h3><span class="docs-cab-botones">${(adm.length || audios.length) && !activos.length ? `<button class="boton boton-chico" data-accion="herramientas" title="Resumen del juicio, ordenar y cronología, comparar dos versiones, rellenar plantillas, caso sintético…">Herramientas</button>` : ""}<button class="boton boton-chico" data-accion="menu-anadir" aria-haspopup="menu">+ Añadir</button></span></div>`;
   if (!adm.length) {
     html += `<div class="zona-soltar grande"><b>Arrastra aquí documentos o una carpeta</b><span>PDF, Word, Excel, PowerPoint, correos, imágenes… y grabaciones para transcribir. Los originales no se tocan.</span>
       <div class="plan-acciones centrado"><button class="boton boton-principal" data-accion="adjuntar-carpeta">Añadir una carpeta</button><button class="boton" data-accion="adjuntar-archivos">Añadir archivos</button></div></div>`;
@@ -1010,6 +1017,8 @@ function menuAjustes(boton) {
     { texto: "Modelos y dictado", accion: abrirModelos },
     { texto: "Comprobar este ordenador", accion: verEquipo },
     { texto: "Listas del despacho (nunca / siempre tapar)", accion: abrirListas },
+    { texto: "Buscar en todos los expedientes…", accion: ajustesBusqueda },
+    { texto: "Novedades y expediente de ejemplo", accion: () => mostrarNovedades(true) },
     { texto: `Apariencia: ${TEMAS[temaGuardado()].toLowerCase()}…`, accion: () => menuApariencia(boton) },
     ...(E.proyecto ? [{ texto: "Ajustes de este expediente", accion: () => abrirDialogoProyecto(true) }] : []),
     { texto: "Buscar actualizaciones", accion: acercaDe },
@@ -1922,7 +1931,7 @@ async function refrescarTranscripciones() {
   } catch (e) { return; }
   const T = TRANS.estado || {};
   if (antes && antes.fase === "trabajando" && T.fase !== "trabajando" && T.proyecto === pid) {
-    if (T.fase === "listo") avisoFlotante("Transcripción lista: pulsa «Abrir Word» o «Revisar» junto a la grabación.");
+    if (T.fase === "listo") { avisoFlotante("Transcripción lista: pulsa «Abrir Word» o «Revisar» junto a la grabación."); refrescarSugerencias(); }
     else if (T.fase === "error") alerta(T.error || "No se ha podido transcribir.", "No se ha podido transcribir");
   }
   pintarArchivos();
@@ -1950,6 +1959,7 @@ function pintarGrabaciones(audios) {
       botones = `<div class="botones-fila">
         ${t.word_existe ? `<button class="boton boton-chico" data-abrir="${esc(t.word)}">Abrir Word</button>` : ""}
         <button class="boton boton-chico" data-trans-revisar="${esc(t.clave)}" title="Leer la transcripción, poner nombre a cada voz y corregir">Revisar</button>
+        <button class="boton boton-chico" data-trans-resumen="${esc(t.clave)}" title="Lo que dice cada uno, con su minuto y las frases para citar">${t.acta ? "Ver resumen" : "Resumen"}</button>
         ${t.word_existe ? `<button class="boton boton-chico" data-trans-seud="${esc(t.clave)}" title="Una copia del Word sin datos personales, para trabajarla con una IA">Seudonimizar</button>` : ""}
         <button class="boton-texto mas-doc" data-menu-trans="${esc(t.clave)}" data-archivo="${a.id}" aria-haspopup="menu" aria-label="Más opciones de la transcripción" title="Más: subtítulos, ver en su carpeta, volver a transcribir…">⋯</button></div>`;
     } else {
@@ -2583,10 +2593,10 @@ async function refrescarCola() {
     const enCola = activos.length - 1;
     el.hidden = false;
     el.dataset.colaProyecto = curso.proyecto;
-    el.innerHTML = `<span class="cola-titulo"><i class="punto-vivo"></i>${curso.tipo === "transcripcion" ? "Transcribiendo" : "Seudonimizando"} · ${Math.round(curso.progreso * 100)} %</span>
+    el.innerHTML = `<span class="cola-titulo"><i class="punto-vivo"></i>${({ transcripcion: "Transcribiendo", resumen: "Haciendo el resumen", ordenar: "Ordenando", comparar: "Comparando", rellenar: "Rellenando" })[curso.tipo] || "Seudonimizando"} · ${Math.round(curso.progreso * 100)} %</span>
       <span class="cola-detalle">${esc(curso.nombre_proyecto)}${enCola ? ` · ${enCola} más en cola` : ""}</span>
       <span class="progreso"><i style="width:${Math.round(curso.progreso * 100)}%"></i></span>`;
-    el.title = activos.map((t, i) => `${i ? "En cola" : "En curso"}: ${t.nombre_proyecto} (${t.tipo === "transcripcion" ? "transcripción de " + (t.nombre || "una grabación") : t.documentos + " documento" + (t.documentos === 1 ? "" : "s")})`).join("\n");
+    el.title = activos.map((t, i) => `${i ? "En cola" : "En curso"}: ${t.nombre_proyecto} (${t.tipo === "transcripcion" ? "transcripción de " + (t.nombre || "una grabación") : t.tipo ? t.nombre : t.documentos + " documento" + (t.documentos === 1 ? "" : "s")})`).join("\n");
   }
   E.colaReloj = setTimeout(refrescarCola, activos.length ? 4000 : 12000);
 }
@@ -2806,6 +2816,9 @@ async function accion(a) {
   else if (a === "abrir-mesa") await abrirMesa();
   else if (a === "ver-resultados") await mostrarPestana();
   else if (a === "caso-sintetico") await abrirSintetico();
+  else if (a === "herramientas") abrirHerramientas();
+  else if (a === "ejemplo") await abrirEjemplo();
+  else if (a === "novedades") mostrarNovedades(true);
   else if (a === "menu-anadir") abrirMenu($('[data-accion="menu-anadir"]'), [
     { texto: "Una carpeta…", accion: async () => anadirRutas(await elegir("carpeta")) },
     { texto: "Archivos sueltos…", accion: async () => anadirRutas(await elegir("archivos")) },

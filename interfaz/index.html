@@ -19,6 +19,8 @@
       <span class="icono-circulo" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></span>
       Nuevo expediente
     </button>
+    <label class="buscar-lateral"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.4 10.4 3.4 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <input type="search" id="buscar-lateral" placeholder="Buscar en los expedientes" aria-label="Buscar en todos los expedientes" title="Escribe y pulsa Intro: busca en los documentos y transcripciones de todos tus expedientes"></label>
     <h2 class="lateral-titulo">Expedientes</h2>
     <div class="lista-proyectos" id="lista-proyectos"></div>
     <button class="cola" id="cola" hidden></button>
@@ -290,6 +292,63 @@
   </form>
 </dialog>
 
+<dialog id="dlg-herramientas" class="dialogo dialogo-ancho">
+  <form method="dialog">
+    <h2 id="herr-titulo">Herramientas del expediente</h2>
+    <div id="herr-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-resumen" class="dialogo dialogo-ancho dialogo-alto">
+  <form method="dialog">
+    <h2 id="resumen-titulo">Resumen de la grabación</h2>
+    <div id="resumen-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ordenar" class="dialogo dialogo-muy-ancho dialogo-alto">
+  <form method="dialog">
+    <h2>Ordenar los documentos y cronología</h2>
+    <div id="ordenar-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-comparar" class="dialogo dialogo-ancho dialogo-alto">
+  <form method="dialog">
+    <h2>Comparar dos versiones</h2>
+    <div id="comparar-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-rellenar" class="dialogo dialogo-ancho dialogo-alto">
+  <form method="dialog">
+    <h2>Rellenar una plantilla</h2>
+    <div id="rellenar-cuerpo"></div>
+    <div class="dialogo-pie"><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-buscar" class="dialogo dialogo-ancho dialogo-alto">
+  <form method="dialog">
+    <h2>Buscar en todos los expedientes</h2>
+    <input type="search" id="buscar-q" class="buscar-grande" placeholder="Por ejemplo: Distribuciones Atlánticas, o &quot;disminución del rendimiento&quot;" aria-label="Qué buscar">
+    <p class="nota" id="buscar-estado"></p>
+    <div id="buscar-resultados"></div>
+    <div class="dialogo-pie"><button type="button" class="boton-texto" onclick="ajustesBusqueda()">Ajustes de la búsqueda</button><span class="hueco"></span><button value="cerrar" class="boton">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-novedades" class="dialogo dialogo-ancho">
+  <form method="dialog">
+    <div id="novedades-cuerpo"></div>
+    <div class="dialogo-pie"><button type="button" class="boton" id="novedades-probar">Probar con el expediente de ejemplo</button><span class="hueco"></span><button value="cerrar" class="boton boton-principal">Entendido</button></div>
+  </form>
+</dialog>
+
 <dialog id="dlg-sintetico" class="dialogo dialogo-ancho">
   <form method="dialog">
     <h2>Caso sintético</h2>
@@ -354,6 +413,7 @@
   </form>
 </dialog>
 
+<script src="herramientas.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

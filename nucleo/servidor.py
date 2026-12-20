@@ -34,6 +34,7 @@ if sys.stdout is None or sys.stderr is None:   # Windows sin consola
 from flask import Flask, Response, abort, jsonify, request, send_from_directory  # noqa: E402
 
 import actualizar  # noqa: E402
+import api_herramientas  # noqa: E402
 import almacen as almacen_mod  # noqa: E402
 import asistente  # noqa: E402
 import cifrado  # noqa: E402
@@ -50,6 +51,7 @@ import pdfdoc  # noqa: E402
 import proveedores  # noqa: E402
 import registro as registro_mod  # noqa: E402
 import sintetico  # noqa: E402
+import tareas  # noqa: E402
 import trabajos  # noqa: E402
 import transcripcion  # noqa: E402
 import voz  # noqa: E402
@@ -463,6 +465,9 @@ def _borrar_proyecto(pid):
         GESTOR.cancelar(t["id"])
     trabajos.olvidar_registro(pid, borrar=True)   # tabla cifrada + clave: borrado criptográfico
     shutil.rmtree(os.path.join(rutas.PROYECTOS, str(pid)), ignore_errors=True)
+    import textos
+    for k in [k for k in textos._MEMORIA if k[0] == pid]:
+        textos._MEMORIA.pop(k, None)
     ALM.borrar_proyecto(pid)
 
 
@@ -705,6 +710,10 @@ def trabajos_activos():
         res.append({"id": "transcripcion", "proyecto": e.get("proyecto"), "nombre_proyecto": nombres.get(e.get("proyecto"), ""),
                     "estado": "procesando", "progreso": e.get("progreso", 0), "documentos": 1, "creado": e.get("empezado", 0),
                     "tipo": "transcripcion", "nombre": e.get("nombre")})
+    t = tareas.en_marcha()
+    if t:
+        res.append({"id": t.id, "proyecto": t.proyecto, "nombre_proyecto": nombres.get(t.proyecto, ""), "estado": "procesando",
+                    "progreso": t.progreso, "documentos": 1, "creado": t.empezado, "tipo": t.tipo, "nombre": t.nombre})
     res.sort(key=lambda x: (x["estado"] != "procesando", x["creado"]))
     return jsonify(res)
 
@@ -1273,6 +1282,7 @@ def ver_plantillas():
 
 
 _cargar_listas()
+api_herramientas.registrar(app, ALM, GESTOR, _proyecto, _json)
 
 
 def _reparar_interrumpidos():
@@ -1437,6 +1447,10 @@ def _resultados_conocidos():
             bases += sintetico.carpetas_posibles(p, ALM.archivos(p["id"]), trabajos.modo_guardar(p))
         except Exception:  # noqa
             pass
+    try:
+        bases += api_herramientas.carpetas_conocidas(ALM)
+    except Exception:  # noqa
+        pass
     return [os.path.abspath(b) for b in bases + sorted(GUARDADOS) if b]
 
 
@@ -1618,6 +1632,7 @@ def main():
     equipo.precalentar()
     threading.Thread(target=_al_arrancar, daemon=True).start()
     threading.Thread(target=_vigilancia, daemon=True, name="vigilancia").start()
+    api_herramientas.arrancar()
     print("SEUDONIMO_LISTO %d" % PUERTO, flush=True)
     if a.navegador:
         import webbrowser

@@ -31,6 +31,8 @@ pruebas/resultados/
 # excepciones: iconos de la aplicación
 !escritorio/src-tauri/icons/*.png
 !interfaz/img/*.png
+# excepción: el expediente de ejemplo (todo inventado, sin datos reales)
+!nucleo/ejemplo/*
 
 # Instaladores
 *.exe

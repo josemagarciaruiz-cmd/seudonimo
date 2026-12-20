@@ -432,7 +432,10 @@ def resumen(d):
     return {k: d.get(k) for k in ("clave", "audio", "nombre", "duracion", "creado", "word", "srt", "modelo", "segundos",
                                   "nombres", "hablantes", "diarizado")} | {
         "intervenciones": len(d.get("turnos", [])),
-        "word_existe": bool(d.get("word")) and os.path.isfile(d["word"])}
+        "word_existe": bool(d.get("word")) and os.path.isfile(d["word"]),
+        "acta": ({"word": d["acta"].get("word"), "modo": d["acta"].get("modo"), "puntos": len(d["acta"].get("puntos") or []),
+                  "desfasado": bool(d["acta"].get("desfasado")),
+                  "word_existe": bool(d["acta"].get("word")) and os.path.isfile(d["acta"]["word"])} if d.get("acta") else None)}
 
 
 def nombre_de(d, h):
@@ -674,6 +677,12 @@ def poner_nombres(pid, k, nombres):
             limpio[h] = n
     d["nombres"] = limpio
     escribir_archivos(d)
+    if d.get("acta"):            # el resumen dice quién es quién: se rehace su Word con los nombres nuevos
+        try:
+            import acta
+            acta.escribir_word(d, d["acta"])
+        except Exception:  # noqa
+            pass
     guardar(pid, d)
     return d
 
@@ -714,6 +723,8 @@ def corregir(pid, k, turnos):
     d["hablantes"] = sorted({t["hablante"] for t in unidos}, key=lambda h: int(h[1:]))
     d["nombres"] = {h: n for h, n in (d.get("nombres") or {}).items() if h in d["hablantes"]}
     d["diarizado"] = d.get("diarizado") or len(d["hablantes"]) > 1
+    if d.get("acta"):
+        d["acta"]["desfasado"] = True      # las intervenciones han cambiado: el resumen ya no casa del todo
     escribir_archivos(d)
     guardar(pid, d)
     return d

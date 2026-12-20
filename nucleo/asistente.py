@@ -36,12 +36,19 @@ Puedes usar herramientas para inspeccionar los archivos del expediente, leer su 
 - Si el usuario dice que en una copia se ha quedado a la vista algún dato (un apellido en una imagen, una web, un número) y pide taparlo, llama a «tapar» con ese archivo y los datos copiados tal como los escribe. No digas que ya está tapado: el usuario confirma el plan.
 - Nunca afirmes que un documento está «anonimizado al 100 %» ni que la anonimización está garantizada. Los resultados se describen como «sin hallazgos en las comprobaciones configuradas», «requiere revisión» o «error de procesamiento». La seudonimización sigue siendo tratamiento de datos personales (art. 4.5 RGPD) y la persona puede seguir siendo identificable por el contexto.
 - No inventes contenido de documentos que no has leído. Si necesitas el texto, usa «extraer_texto».
-- No tienes acceso a internet ni a otras carpetas que las del expediente. Al hablar con el usuario, di siempre «expediente», nunca «proyecto»."""
+- No tienes acceso a internet ni a otras carpetas que las del expediente. Al hablar con el usuario, di siempre «expediente», nunca «proyecto».
+- Si el usuario pide transcribir una grabación, el resumen de un juicio o de una grabación, ordenar los documentos o la cronología, comparar dos documentos, rellenar una plantilla o un caso sintético, llama a «abrir_herramienta»: la aplicación le dará un botón. No digas que ya está hecho.
+- Si pregunta en qué expediente o documento aparece algo, llama a «buscar_en_expedientes».
+
+Si el usuario pregunta qué puedes hacer, explícaselo en pocas líneas, en este orden: seudonimizar los documentos y revisarlos (tapar a mano lo que falte, comprobar si se reconoce a la persona); volver a poner los nombres en lo que te conteste otra IA; transcribir grabaciones separando quién habla y hacer su resumen con el minuto de cada punto; ordenar lo que manda el cliente (qué es cada documento, con su fecha, nombre claro e índice) y sacar la cronología; comparar dos versiones de un documento; rellenar las plantillas del despacho con los datos del expediente; buscar en todos los expedientes a la vez (el buscador de la barra lateral); y crear un caso sintético. Recuerda que todo se hace en este ordenador y que lo encuentra todo también en el botón «Herramientas», encima de la lista de documentos."""
 
 INTENCION = {
     "type": "object",
     "properties": {
-        "intencion": {"type": "string", "enum": ["seudonimizar", "tapar", "donde", "guardar", "verificar", "inventario", "ficha", "leer", "estado", "conversar"]},
+        "intencion": {"type": "string", "enum": ["seudonimizar", "tapar", "donde", "guardar", "verificar", "inventario", "ficha", "leer", "estado",
+                                                  "herramienta", "buscar", "conversar"]},
+        "herramienta": {"type": "string", "enum": ["transcribir", "resumen", "ordenar", "cronologia", "comparar", "rellenar", "caso_sintetico"]},
+        "consulta": {"type": "string"},
         "archivos": {"type": "array", "items": {"type": "string"}},
         "perfil": {"type": "string", "enum": ["estandar", "intensivo"]},
         "datos": {"type": "array", "items": {"type": "string"}},
@@ -60,6 +67,8 @@ PROMPT_INTENCION = """Clasifica la petición del usuario de una aplicación de d
 - leer: pregunta por el CONTENIDO de un archivo (resumir, qué dice, buscar algo).
 - verificar: quiere comprobar si un archivo que ya está seudonimizado conserva datos personales.
 - estado: pregunta cómo va o cómo ha ido una seudonimización.
+- herramienta: pide transcribir una grabación, el resumen de un juicio o de una grabación, ordenar los documentos o la cronología, comparar dos documentos, rellenar una plantilla o un caso sintético (pon cuál en «herramienta» y los archivos que nombre en «archivos»).
+- buscar: pregunta en qué expediente o documento aparece algo (pon las palabras clave en «consulta»).
 - conversar: cualquier otra cosa.
 Devuelve solo el JSON."""
 
@@ -96,6 +105,10 @@ def _resumen_resultado(nombre, r):
         return "%d documento(s) → %s" % (len(r["documentos"]), r["destino"])
     if nombre == "seudonimizar":
         return "%d archivo(s), verificación %s" % (len(r["archivos"]), "intensiva" if r["perfil"] == "intensivo" else "estándar")
+    if nombre == "abrir_herramienta":
+        return r["titulo"]
+    if nombre == "buscar_en_expedientes":
+        return "«%s» · %d resultado(s)" % (r["consulta"], len(r["resultados"]))
     return ""
 
 
@@ -196,7 +209,9 @@ def _con_clasificador(ctx, prov, modelo, mensajes, texto_usuario, usados, planes
             "ficha": ("inspeccionar_documento", {"archivo": archivos[0] if archivos else ""}),
             "leer": ("extraer_texto", {"archivo": archivos[0] if archivos else ""}),
             "verificar": ("verificar_documento", {"archivo": archivos[0] if archivos else ""}),
-            "estado": ("estado_trabajos", {})}
+            "estado": ("estado_trabajos", {}),
+            "herramienta": ("abrir_herramienta", {"herramienta": intento.get("herramienta") or "ordenar", "archivos": archivos}),
+            "buscar": ("buscar_en_expedientes", {"consulta": intento.get("consulta") or texto_usuario})}
     if intencion in mapa:
         nombre, args = mapa[intencion]
         yield {"t": "herramienta", "nombre": nombre, "estado": "inicio", "argumentos": args}

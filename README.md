@@ -26,6 +26,8 @@ Si quieres comprobar que el archivo no se ha alterado, sus huellas SHA-256 está
 - **Expedientes** (en el código, «proyectos») con carpetas y archivos autorizados por el usuario, **conversaciones** con el asistente, por escrito o dictadas, y una sola **lista de documentos** con «Abrir copia» y «⋯». Expedientes y conversaciones se renombran y se eliminan desde su menú «⋯», y una conversación puede **moverse a otro expediente**.
 - **Mesa de revisión** a pantalla completa para tapar a mano lo que se escape (seleccionándolo) y descartar falsos positivos; **listas del despacho**, **tipo de asunto**, **correos y chats de WhatsApp**, **carpeta vigilada**, **certificado de seudonimización** en PDF y **«Usar con otra IA»** (copiar las copias y volver a poner los nombres en la respuesta).
 - **Dictado por voz**: el botón «Dictar» (⌘⇧D) transcribe con Whisper (whisper.cpp) en el propio ordenador y deja el texto en la caja de mensaje para revisarlo antes de enviarlo. El modelo de voz se descarga una sola vez, cuando se pide.
+- **Transcribir grabaciones** (juicios, reuniones, notas de voz) con las voces separadas, en el propio ordenador (whisper.cpp + sherpa-onnx), y su **resumen**: lo que pide y dice cada uno, la prueba y lo que acuerda el tribunal, con el minuto de cada punto y las frases exactas para citar.
+- **Herramientas del expediente**, todas con el modelo local: **ordenar** lo que manda el cliente (qué es cada documento, con su fecha y un nombre claro, copias numeradas e índice) y sacar la **cronología** del asunto; **comparar dos versiones** de un documento (diferencias exactas calculadas por el programa y explicadas por el modelo); **rellenar plantillas** Word con huecos `{{así}}` con los datos de los documentos, diciendo de dónde sale cada uno; y **buscar en todos los expedientes** a la vez. Lo que el modelo propone se comprueba contra los documentos (fechas, citas y valores tienen que estar escritos en ellos) y el usuario lo revisa antes de crear nada. Hay un **expediente de ejemplo** con documentos y una grabación inventados para probarlo todo.
 - El asistente entiende órdenes como «Seudonimiza toda esta carpeta, mantén la coherencia de las etiquetas y conserva el formato». Prepara un **plan** con su alcance y el usuario lo confirma.
 - **Motor multipasada** (anexo técnico): dos pasadas de detección y ciclos de transformación y verificación independiente desde el original inmutable. Termina por convergencia, por límites o por error, nunca porque el modelo diga que está limpio.
 - Estados honestos: «Sin hallazgos en las comprobaciones configuradas», «Requiere revisión» o «Error de procesamiento». Nunca «anonimización garantizada».
@@ -44,6 +46,8 @@ Si quieres comprobar que el archivo no se ha alterado, sus huellas SHA-256 está
 | Multipasada | `nucleo/multipasada.py`, `nucleo/verificacion.py`, `nucleo/registro.py` | Controlador determinista, verificación independiente y registro de entidades del proyecto. |
 | Motor documental | `nucleo/motor.py`, `formatos.py`, `ocr.py`, `pdfdoc.py` | Heredado de Áurea Anonimus 2.1.0, la versión anterior de la herramienta: reglas, OCR (Vision en Mac, Tesseract en Windows) y PDF con pypdfium2. |
 | Dictado | `nucleo/voz.py` | whisper-cli incluido en el instalador; el audio solo existe en un temporal que se borra al transcribir. |
+| Transcripción | `nucleo/transcripcion.py`, `nucleo/acta.py` | whisper-cli + diarización con sherpa-onnx; resumen por tramos con citas comprobadas. |
+| Herramientas | `nucleo/ordenar.py`, `comparar.py`, `rellenar.py`, `textos.py`, `tareas.py`, `api_herramientas.py` | Ordenar y cronología, comparar versiones, rellenar plantillas, buscar en todos los expedientes; tareas en segundo plano de una en una. |
 | Persistencia | `nucleo/almacen.py`, `nucleo/cifrado.py` | SQLite sin texto de documentos; tabla de correspondencias cifrada (Fernet). |
 
 ## Desarrollo
@@ -77,7 +81,7 @@ Documentación: `docs/00-auditoria-motor.md`, `docs/multipasada.md`, `docs/matri
 ## Privacidad
 
 - Los datos de trabajo van a la carpeta de datos de la aplicación y los resultados a `~/Seudónimo`, fuera de carpetas sincronizadas con la nube. Si el usuario elige una carpeta sincronizada, la aplicación lo advierte.
-- La base de datos no guarda el texto de los documentos. Los temporales con datos originales se borran al terminar cada lote. Los proyectos temporales se borran al cerrar.
+- La base de datos no guarda el texto de los documentos. Para buscar en todos los expedientes, el texto de cada documento se guarda **cifrado con la clave de su expediente** en la carpeta de la aplicación (se puede apagar y borrar en Ajustes). Los temporales con datos originales se borran al terminar cada lote. Los proyectos temporales se borran al cerrar.
 - **No subas nunca a este repositorio documentos de clientes ni resultados con datos reales.**
 
 ## Licencia
