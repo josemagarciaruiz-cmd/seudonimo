@@ -124,7 +124,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .centro { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--lienzo);
   border-left: 1px solid var(--linea-suave); }
 .cabecera { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 18px 8px 22px; }
-.cabecera-titulo { min-width: 140px; display: flex; align-items: baseline; gap: 10px; overflow: hidden; }
+.cabecera-titulo { flex: 1; min-width: 140px; display: flex; align-items: baseline; gap: 10px; overflow: hidden; }
 .cabecera h1 { margin: 0; font: 600 16px/1.25 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subtitulo { color: var(--tinta-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cabecera-acciones { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -784,3 +784,51 @@ body.mesa-ocupada .pag-marco img { opacity: .6; }
   .rel-campo .nota { grid-column: 1; }
 }
 .buscar-lateral input[type="search"]:focus { box-shadow: none; }
+
+/* ================================================================ 0.13.2 · detalles de la aplicación de escritorio de Claude */
+/* botones de icono (plegar la barra, añadir, copiar) */
+.boton-icono { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-medio);
+  background: transparent; color: var(--tinta-2); cursor: pointer; flex: 0 0 auto; transition: background .12s, color .12s; }
+.boton-icono:hover { background: var(--encima); color: var(--tinta); }
+.boton-icono[aria-expanded="true"] { color: var(--tinta-3); }
+
+/* barra lateral plegable */
+#plegar-lateral { margin-left: -8px; }
+.app.sin-lateral { --lateral: 0px; }
+.app.sin-lateral .lateral { visibility: hidden; overflow: hidden; padding: 0; min-width: 0; }
+.app.sin-lateral .centro { border-left: 0; }
+@media (max-width: 860px) { #plegar-lateral { display: none; } }
+
+/* redactor: «+» a la izquierda; la pista del dictado solo mientras se dicta */
+.redactor-barra { gap: 6px; }
+.boton-anadir { border-radius: 50%; border: 1px solid var(--linea); width: 34px; height: 34px; }
+.boton-anadir:hover { border-color: var(--tinta-3); }
+.redactor-pista { display: none; margin-left: 4px; }
+.dictar.grabando + .redactor-pista { display: inline; }
+
+/* conversación vacía: el saludo y la caja de escribir en el centro, las ideas debajo */
+.centro.inicio .hilo { flex: 0 1 auto; margin-top: auto; padding-bottom: 4px; }
+.centro.inicio .redactor { margin-bottom: auto; padding-bottom: 9vh; }
+.centro.inicio .vacio.guia { padding-top: 2vh; }
+.centro.inicio .vacio.guia h2 { font-size: 30px; margin-bottom: 10px; }
+.centro.inicio .vacio.guia > p { text-align: center; }
+.ideas { display: none; }
+.centro.inicio .ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 740px; margin: 14px auto 0; }
+.idea { border: 1px solid var(--linea); background: transparent; color: var(--tinta-2); border-radius: 999px; padding: 6px 13px; font-size: 13px; cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s; }
+.idea:hover { background: var(--papel); border-color: color-mix(in srgb, var(--oro) 50%, var(--linea)); color: var(--tinta); }
+.centro.inicio .redactor-nota { margin-top: 14px; }
+
+/* acciones bajo cada respuesta: se ven al pasar el ratón y siempre en la última */
+.msg-acciones { display: flex; gap: 2px; margin: -6px 0 0 -6px; opacity: 0; transition: opacity .15s; }
+.msg-asistente:hover .msg-acciones, .msg-asistente:last-child .msg-acciones, .msg-acciones:focus-within { opacity: 1; }
+.msg-acciones .boton-icono { width: 28px; height: 28px; color: var(--tinta-3); }
+
+/* ventanas: × arriba a la derecha */
+.cerrar-x { position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: transparent; color: var(--tinta-3); cursor: pointer; z-index: 2; }
+.cerrar-x:hover { background: var(--encima); color: var(--tinta); }
+.dialogo:has(.cerrar-x) form > h2:first-child, .dialogo:has(.cerrar-x) .sint-rev-cab { padding-right: 36px; }
+
+/* el panel de documentos, más sereno: la acción principal sin tanto peso */
+.panel .boton-grande.ancho { padding: 9px 14px; font-size: 14px; border-radius: var(--r-medio); }

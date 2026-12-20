@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.13.2 · 20 de diciembre de 2026
+
+- **Arreglado: los nombres de las voces no se guardaban.** En «Revisar», al escribir el nombre de una voz y pulsar Intro, la ventana se cerraba sin guardar (Intro pulsaba el primer botón, «Cerrar»). Ahora Intro guarda los cambios. Lo mismo pasaba en otras ventanas con casillas de texto (por ejemplo, al renombrar un expediente con Intro se cancelaba): ahora Intro acepta o no hace nada, nunca cierra perdiendo lo escrito.
+- Si se cierra la revisión de una transcripción con cambios sin guardar (con Esc o con la ×), pregunta antes: «Guardar y cerrar» o seguir editando.
+- **Más parecida a la aplicación de escritorio de Claude:**
+  - En una conversación nueva, la caja de escribir está en el centro, debajo del nombre del expediente, y las ideas para empezar aparecen debajo, como botones pequeños.
+  - La caja de escribir tiene un «+» para añadir documentos al expediente; la pista del dictado solo aparece mientras se dicta.
+  - Debajo de cada respuesta, un botón para copiarla.
+  - La barra lateral se puede ocultar con el botón de arriba a la izquierda o con ⌘. (Ctrl+. en Windows), y lo recuerda.
+  - Las ventanas tienen una × arriba a la derecha para cerrarlas.
+  - El botón de seudonimizar del panel de documentos es más discreto.
+
 ## 0.13.1 · 20 de diciembre de 2026
 
 - **Arreglado:** en «Rellenar una plantilla», un dato que no se encontraba descolocaba su fila (la etiqueta, la casilla y la nota salían centradas y separadas del resto). Ahora se ve como las demás, con la casilla en ámbar para que se note que falta.

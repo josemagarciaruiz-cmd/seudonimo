@@ -95,6 +95,57 @@ async function elegir(tipo) {
 
 // ------------------------------------------------------------------ arranque
 
+// Intro en una casilla de texto de una ventana no la cierra por su primer botón (que suele ser «Cancelar» o «Cerrar»):
+// pulsa el botón principal si es el de aceptar la ventana o si lleva data-intro; si no, no hace nada.
+// Antes, al escribir el nombre de una voz y pulsar Intro se cerraba la revisión y se perdía lo escrito.
+const TIPOS_TEXTO = new Set(["text", "search", "email", "number", "tel", "url", "password", ""]);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || ev.defaultPrevented || ev.isComposing || ev.shiftKey || ev.altKey) return;
+  const i = ev.target;
+  if (!(i instanceof HTMLInputElement) || !TIPOS_TEXTO.has(i.type)) return;
+  const f = i.form;
+  if (!f || f.method !== "dialog") return;
+  ev.preventDefault();
+  if (i.type === "search") return;
+  if (i.list && i.list.options.length && !ev.metaKey && !ev.ctrlKey) return;   // con sugerencias, Intro elige una
+  const b = $("[data-intro]", f) || $(".boton-principal", f);
+  if (!b || b.disabled || b.hidden || b.offsetParent === null) return;
+  if (b.type === "submit" || b.hasAttribute("data-intro")) b.click();
+});
+
+// mientras la conversación está vacía, la caja de escribir va en el centro, debajo del saludo (como en Claude)
+new MutationObserver(() => {
+  const vacia = !!$("#hilo .vacio.guia");
+  $(".centro").classList.toggle("inicio", vacia);
+}).observe(document.getElementById("hilo") || document.body, { childList: true });
+
+// barra lateral plegable (⌘. o Ctrl+.), como en Claude
+function plegarLateral(plegada) {
+  const app = $("#app");
+  if (plegada === undefined) plegada = !app.classList.contains("sin-lateral");
+  app.classList.toggle("sin-lateral", plegada);
+  const b = $("#plegar-lateral");
+  b.setAttribute("aria-expanded", String(!plegada));
+  b.title = plegada ? "Mostrar la barra lateral (⌘.)" : "Ocultar la barra lateral (⌘.)";
+  try { localStorage.setItem("seudonimo.lateral", plegada ? "plegada" : ""); } catch (e) { /* sin almacenamiento */ }
+}
+
+// ventanas: una × arriba a la derecha que hace lo mismo que Esc
+function ponerCruces() {
+  for (const d of document.querySelectorAll("dialog.dialogo")) {
+    if (["dlg-confirmar", "dlg-texto"].includes(d.id) || d.querySelector(".cerrar-x")) continue;
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "cerrar-x"; x.title = "Cerrar (Esc)";
+    x.setAttribute("aria-label", "Cerrar");
+    x.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+    x.addEventListener("click", () => {
+      const ev = new Event("cancel", { cancelable: true });
+      if (d.dispatchEvent(ev)) d.close("cerrar");
+    });
+    d.append(x);
+  }
+}
+
 async function iniciar() {
   try {
     E.conexion = await conectar();
@@ -105,6 +156,13 @@ async function iniciar() {
   enlazar();
   prepararTranscripcion();
   prepararHerramientas();
+  ponerCruces();
+  $("#plegar-lateral").onclick = () => plegarLateral();
+  try { if (localStorage.getItem("seudonimo.lateral") === "plegada") plegarLateral(true); } catch (e) { /* sin almacenamiento */ }
+  document.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "." && !document.querySelector("dialog[open]")) { ev.preventDefault(); plegarLateral(); }
+  });
+  $("#redactor-anadir").onclick = (ev) => { ev.stopPropagation(); accion("menu-anadir", ev.currentTarget).catch((e) => alerta(e.message)); };
   await refrescarSalud();
   await refrescarModelos();
   refrescarEquipo();
@@ -250,7 +308,8 @@ function abrirMenu(boton, opciones) {
   m.innerHTML = opciones.map((o, i) => `<button role="menuitem" class="${o.peligro ? "peligro" : ""}" data-i="${i}">${esc(o.texto)}</button>`).join("");
   document.body.append(m);
   const r = boton.getBoundingClientRect();
-  m.style.top = Math.min(r.bottom + 4, window.innerHeight - m.offsetHeight - 8) + "px";
+  const abajo = r.bottom + 4 + m.offsetHeight <= window.innerHeight - 8;
+  m.style.top = (abajo ? r.bottom + 4 : Math.max(8, r.top - m.offsetHeight - 4)) + "px";
   m.style.left = Math.min(r.left, window.innerWidth - m.offsetWidth - 8) + "px";
   m.addEventListener("click", async (ev) => {
     const b = ev.target.closest("button[data-i]");
@@ -444,8 +503,17 @@ function pintarVacioProyecto() {
   $("#hilo").innerHTML = `<div class="vacio guia">
     <h2>${esc(E.proyecto.nombre)}</h2>
     ${situacion}
-    ${ejemplosChat("Pídeme lo que necesites con tus palabras, escribiendo o con el micrófono. Por ejemplo:")}
   </div>`;
+  pintarIdeas();
+}
+
+// ideas para empezar: debajo de la caja de escribir mientras la conversación está vacía
+const IDEAS = ["Hazme el resumen del juicio", "Ordena los documentos y hazme la cronología", "Compara el borrador con la carta definitiva",
+  "¿Dónde está la copia de la carta de despido?", "¿Qué más sabes hacer?"];
+function pintarIdeas() {
+  const audios = (E.proyecto?.archivos || []).some((a) => a.audio);
+  const ideas = IDEAS.filter((x) => audios || !/juicio/.test(x));
+  $("#ideas").innerHTML = ideas.map((x) => `<button type="button" class="idea" data-rellenar="${esc(x)}">${esc(x)}</button>`).join("");
 }
 
 // ------------------------------------------------------------------ mensajes
@@ -457,12 +525,16 @@ function nodoUsuario(texto) {
   return d;
 }
 
+const ACCIONES_MSG = `<div class="msg-acciones"><button type="button" class="boton-icono" data-copiar-msg title="Copiar la respuesta" aria-label="Copiar la respuesta">
+  <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="6.75" y="6.75" width="9.5" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13.25 6.5V5.25a1.5 1.5 0 0 0-1.5-1.5h-6.5a1.5 1.5 0 0 0-1.5 1.5v6.5a1.5 1.5 0 0 0 1.5 1.5H6.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></div>`;
+
 function nodoAsistente(m) {
   const d = document.createElement("div");
   d.className = "msg msg-asistente";
   const datos = m.datos || {};
   const herr = (datos.herramientas || []).map((h) => `<div class="herramienta${h.ok ? "" : " error"}">${esc(nombreHerramienta(h.nombre))}${h.resumen ? ": " + esc(h.resumen) : ""}</div>`).join("");
-  d.innerHTML = `${herr}<div class="prosa">${markdown(m.contenido || "")}</div>`;
+  d.innerHTML = `${herr}<div class="prosa">${markdown(m.contenido || "")}</div>
+${m.contenido ? ACCIONES_MSG : ""}`;
   for (const plan of datos.planes || []) d.append(nodoPlan(plan, m.id, datos));
   if (datos.resultado) d.append(nodoResultado(datos.resultado));
   return d;
@@ -783,6 +855,7 @@ async function enviar(texto) {
     $(".prosa", nodo).innerHTML = markdown(acumulado + `\n\n*${e.message}*`);
   } finally {
     $(".prosa", nodo).classList.remove("cursor");
+    if (acumulado.trim() && !$(".msg-acciones", nodo)) $(".prosa", nodo).insertAdjacentHTML("afterend", ACCIONES_MSG);
     E.enviando = false;
     $("#enviar").disabled = false;
     E.conversaciones[E.proyecto.id] = await api("GET", `/api/proyectos/${E.proyecto.id}/conversaciones`);
@@ -2272,8 +2345,13 @@ function prepararTranscripcion() {
     if (b) { ev.stopPropagation(); dividirTurno(+b.dataset.dividir); }
   });
   // con Esc y cambios sin guardar no se cierra: hay que elegir «Guardar cambios» o «Cerrar sin guardar»
-  $("#dlg-transcripcion").addEventListener("cancel", (ev) => {
-    if (TRANS.sucio) { ev.preventDefault(); avisoFlotante("Hay cambios sin guardar: pulsa «Guardar cambios» o «Cerrar sin guardar»."); }
+  $("#dlg-transcripcion").addEventListener("cancel", async (ev) => {
+    if (!TRANS.sucio) return;
+    ev.preventDefault();
+    if (await confirmar("Hay cambios sin guardar", "Los nombres de las voces y las correcciones que has hecho se perderán si cierras sin guardar.", "Guardar y cerrar")) {
+      await guardarTranscripcion();
+      if (!TRANS.sucio) $("#dlg-transcripcion").close();
+    }
   });
 }
 
@@ -2758,6 +2836,7 @@ function enlazar() {
       else if (d.nuevaConv) await nuevaConversacion();
       else if (d.sugerencia) enviar(d.sugerencia);
       else if (d.rellenar) rellenar(d.rellenar);
+      else if (d.copiarMsg !== undefined) { await copiarAlPortapapeles(b.closest(".msg").querySelector(".prosa").innerText.trim()); avisoFlotante("Respuesta copiada."); }
       else if (d.menuCopia) { ev.stopPropagation(); menuCopia(b); }
       else if (d.transcribir) abrirTranscribir(+d.transcribir);
       else if (d.transRevisar) await abrirTranscripcion(d.transRevisar);
@@ -2790,12 +2869,12 @@ function enlazar() {
           await api("DELETE", "/api/modelos", { nombre: d.borrarModelo }); await refrescarModelos(); pintarModelos();
         }
       }
-      else if (d.accion) await accion(d.accion);
+      else if (d.accion) await accion(d.accion, b);
     } catch (e) { alerta(e.message); }
   });
 }
 
-async function accion(a) {
+async function accion(a, boton = null) {
   if (a === "nuevo-proyecto") abrirDialogoProyecto(false);
   else if (a === "abrir-modelos") abrirModelos();
   else if (a === "ver-equipo") await verEquipo();
@@ -2819,7 +2898,7 @@ async function accion(a) {
   else if (a === "herramientas") abrirHerramientas();
   else if (a === "ejemplo") await abrirEjemplo();
   else if (a === "novedades") mostrarNovedades(true);
-  else if (a === "menu-anadir") abrirMenu($('[data-accion="menu-anadir"]'), [
+  else if (a === "menu-anadir") abrirMenu(boton || $('[data-accion="menu-anadir"]'), [
     { texto: "Una carpeta…", accion: async () => anadirRutas(await elegir("carpeta")) },
     { texto: "Archivos sueltos…", accion: async () => anadirRutas(await elegir("archivos")) },
   ]);
