@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.13.1 · 20 de diciembre de 2026
+
+- **Arreglado:** en «Rellenar una plantilla», un dato que no se encontraba descolocaba su fila (la etiqueta, la casilla y la nota salían centradas y separadas del resto). Ahora se ve como las demás, con la casilla en ámbar para que se note que falta.
+
 ## 0.13.0 · 20 de diciembre de 2026
 
 - **Resumen de un juicio o de una grabación.** Junto a cada grabación transcrita hay un botón «Resumen». Seudónimo lee la transcripción y prepara un acta de trabajo: qué ha pasado, qué sostiene cada persona y, por apartados (lo que pide y alega cada parte, la prueba, lo que declara cada uno, las incidencias, las conclusiones y lo que acuerda el tribunal), cada momento importante con su minuto y, si la hay, la frase exacta para citarla. Para reuniones, llamadas y notas de voz: lo que se cuenta, lo que se pide, lo que se acuerda y lo que queda pendiente. El minuto y quién habla los pone el programa; las frases entre comillas solo se guardan si están tal cual en la transcripción, y las cifras que no aparecen se marcan «comprobar». Queda en un Word junto a la transcripción.

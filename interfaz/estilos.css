@@ -757,7 +757,7 @@ body.mesa-ocupada .pag-marco img { opacity: .6; }
 .rel-campo label { font-size: 13px; font-weight: 600; color: var(--tinta-2); }
 .rel-campo input { width: 100%; }
 .rel-campo .nota { grid-column: 2; font-size: 12px; }
-.rel-campo.vacio input { border-color: var(--ambar); }
+.rel-campo.sin-dato input { border-color: var(--ambar); }
 
 .buscar-grande { width: 100%; font-size: 15px; padding: 9px 12px; }
 .bus-grupo { margin: 14px 0; }

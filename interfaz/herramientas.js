@@ -446,7 +446,7 @@ function pintarCampos() {
   const encontrados = cs.filter((c) => c.valor).length;
   el.onclick = null; el.onchange = null;
   el.innerHTML = `<p><b>${esc((REL.elegida || "").replace(/\.docx$/i, ""))}</b> · ${encontrados} de ${cs.length} dato${cs.length === 1 ? "" : "s"} encontrado${encontrados === 1 ? "" : "s"}. Revísalos y corrige lo que haga falta; lo que dejes vacío saldrá como «[falta: …]» para que lo veas.</p>
-    <div class="rel-campos">${cs.map((c, i) => `<div class="rel-campo${c.valor ? "" : " vacio"}">
+    <div class="rel-campos">${cs.map((c, i) => `<div class="rel-campo${c.valor ? "" : " sin-dato"}">
       <label for="rel-v${i}">${esc(c.campo)}</label>
       <input id="rel-v${i}" data-rel-campo="${esc(c.campo)}" value="${esc(c.valor)}" list="rel-l${i}" placeholder="No consta en los documentos">
       <datalist id="rel-l${i}">${(c.alternativas || []).map((x) => `<option value="${esc(x.valor)}">${esc(x.documento || "")}${x.pagina ? ", p. " + x.pagina : ""}</option>`).join("")}</datalist>
